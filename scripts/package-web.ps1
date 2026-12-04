@@ -17,7 +17,7 @@
 .PARAMETER Port
   Local HTTPS port written into the manifest (default 3217; Slidemax-Web uses 3000).
 #>
-param([int]$Port = 3217, [switch]$SkipWebBuild)
+param([ValidateRange(1,65535)][int]$Port = 3217, [switch]$SkipWebBuild)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -41,7 +41,7 @@ if (-not $SkipWebBuild) {
         node scripts/icons.mjs; if ($LASTEXITCODE -ne 0) { throw 'icons failed' }
         npx tsc -p tsconfig.json --noEmit; if ($LASTEXITCODE -ne 0) { throw 'typecheck failed' }
         npx vite build; if ($LASTEXITCODE -ne 0) { throw 'vite build failed' }
-        node scripts/manifest.mjs "https://localhost:$Port/"; if ($LASTEXITCODE -ne 0) { throw 'manifest failed' }
+        node scripts/manifest.mjs; if ($LASTEXITCODE -ne 0) { throw 'manifest failed' }
     } finally { Pop-Location }
 }
 
@@ -52,7 +52,23 @@ if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory -Force (Join-Path $out 'App'), (Join-Path $out 'Server') | Out-Null
 Copy-Item (Join-Path $web 'dist\*') (Join-Path $out 'App') -Recurse -Force
 Remove-Item (Join-Path $out 'App\manifest.xml'), (Join-Path $out 'App\dev.html') -ErrorAction SilentlyContinue
-Copy-Item (Join-Path $web 'dist\manifest.xml') (Join-Path $out 'manifest.xml')
+# The prebuilt manifest targets the development server. Rebase its resource URLs for the package,
+# including when build.ps1 supplies -SkipWebBuild. Keep the developer manifest available on its own port.
+$manifest = New-Object System.Xml.XmlDocument
+$manifest.PreserveWhitespace = $true
+$manifest.Load((Join-Path $web 'dist\manifest.xml'))
+$pane = [uri]$manifest.OfficeApp.DefaultSettings.SourceLocation.DefaultValue
+$sourceBase = [uri]::new($pane, '.').AbsoluteUri
+$packageBase = "https://localhost:$Port/"
+foreach ($attr in $manifest.SelectNodes('//@DefaultValue')) {
+    if ($attr.Value.StartsWith($sourceBase, [StringComparison]::Ordinal)) {
+        $attr.Value = $packageBase + $attr.Value.Substring($sourceBase.Length)
+    }
+}
+foreach ($domain in $manifest.SelectNodes('//*[local-name()="AppDomain"]')) {
+    if ($domain.InnerText -eq $pane.GetLeftPart([UriPartial]::Authority)) { $domain.InnerText = $packageBase.TrimEnd('/') }
+}
+$manifest.Save((Join-Path $out 'manifest.xml'))
 Copy-Item (Join-Path $root 'tools\InventaSketch.WebHost\bin\Release\net48\*') (Join-Path $out 'Server') -Recurse -Force
 Get-ChildItem (Join-Path $out 'Server') -Filter *.pdb | Remove-Item
 Copy-Item (Join-Path $web 'local\*') $out -Recurse -Force
