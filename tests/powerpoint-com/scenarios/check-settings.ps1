@@ -32,13 +32,36 @@ $sources = [string]$addin.ValueSources((Get-Res).Name)
 Assert-Isk $S ($sources -match 'S[0-9]+' -and $sources -match '=') 'the sources pane contains an equation and its reference'
 $pres = $S.App.ActivePresentation
 $key = 'elec.cable.drop'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+function Read-SavedLimit([string]$state) {
+    $saved = Join-Path (Resolve-Path -LiteralPath $S.OutDir).Path ("threshold-" + $state + ".pptx")
+    $pres.SaveCopyAs($saved, 24)
+    $archive = [IO.Compression.ZipFile]::OpenRead($saved)
+    try {
+        $entry = $archive.GetEntry('docProps/custom.xml')
+        if (!$entry) { Write-IskInfo "$state - no custom properties"; return }
+        $reader = [IO.StreamReader]::new($entry.Open())
+        try { [xml]$xml = $reader.ReadToEnd() } finally { $reader.Dispose() }
+        $parts = @{}
+        foreach ($node in $xml.SelectNodes("//*[local-name()='property']")) {
+            $name = $node.GetAttribute('name')
+            if ($name -match '^ISK_CHECK_LIMITS(?:_[1-9][0-9]*)?$') { $parts[$name] = $node.InnerText }
+        }
+        if (!$parts.ContainsKey('ISK_CHECK_LIMITS')) { Write-IskInfo "$state - no ISK_CHECK_LIMITS"; return }
+        $raw = $parts['ISK_CHECK_LIMITS']
+        for ($i = 1; $parts.ContainsKey("ISK_CHECK_LIMITS_$i"); $i++) { $raw += $parts["ISK_CHECK_LIMITS_$i"] }
+        Write-IskInfo ("$state - saved ISK_CHECK_LIMITS = " + $raw)
+        $entry = ($raw | ConvertFrom-Json).PSObject.Properties[$key]
+        if ($entry) { $entry.Value.max }
+    } finally { $archive.Dispose() }
+}
+[void](Read-SavedLimit 'initial')
 Assert-Isk $S ($addin.SetCheckThreshold($key, '', '4,5')) 'an optional threshold accepts a decimal comma before there is a finding'
-function Read-Limit { try { ($pres.CustomDocumentProperties.Item('ISK_CHECK_LIMITS').Value | ConvertFrom-Json).$key.max } catch { $null } }
-Assert-Isk $S ((Read-Limit) -eq 4.5) 'the presentation stores the 4.5 percent cable limit'
+Assert-Isk $S ((Read-SavedLimit 'applied') -eq 4.5) 'the saved PPTX stores the 4.5 percent cable limit'
 $S.App.CommandBars.ExecuteMso('Undo'); Start-Sleep 1
-Assert-Isk $S ($null -eq (Read-Limit)) 'one undo restores the original limits'
+Assert-Isk $S ($null -eq (Read-SavedLimit 'undo')) 'one undo restores the original limits in the PPTX'
 $S.App.CommandBars.ExecuteMso('Redo'); Start-Sleep 1
-Assert-Isk $S ((Read-Limit) -eq 4.5) 'redo restores the custom limit'
+Assert-Isk $S ((Read-SavedLimit 'redo') -eq 4.5) 'redo restores the custom limit in the PPTX'
 Assert-Isk $S ($addin.SetCheckThreshold($key, '', '')) 'the custom threshold can be reset'
-Assert-Isk $S ($null -eq (Read-Limit)) 'restore defaults clears the optional limit'
+Assert-Isk $S ($null -eq (Read-SavedLimit 'reset')) 'restore defaults clears the optional limit in the PPTX'
 [void]$addin.SetValueLevel('quick')

@@ -136,8 +136,11 @@ namespace InventaSketch.AddIn.OnSlide
         internal static string ExplicitThresholdText(PowerPoint.Presentation? p)
         {
             if (p is null) return "";
-            return DocumentMirror.ReadSetting(p, LimitsTag) ?? Get(p, LimitsTag);
+            return ThresholdHistory.Read(p, StoredThresholdText(p));
         }
+
+        internal static string StoredThresholdText(PowerPoint.Presentation p) =>
+            DocumentMirror.ReadSetting(p, LimitsTag) ?? Get(p, LimitsTag);
 
         internal static DocumentSettings ReadThresholds(string json, DocumentSettings settings)
         {
@@ -153,7 +156,7 @@ namespace InventaSketch.AddIn.OnSlide
             => JsonSerializer.Serialize(settings.CheckThresholds ?? new Dictionary<string, CheckRange>(), DocumentJson.Options);
 
         internal static void SetThresholds(PowerPoint.Presentation p, DocumentSettings settings)
-            => DocumentMirror.WriteSetting(p, LimitsTag, ThresholdText(settings));
+            => ThresholdHistory.Set(p, StoredThresholdText(p), ThresholdText(settings));
 
         /// <summary>Mutes or unmutes check <paramref name="id"/> in the presentation.</summary>
         public static void Mute(PowerPoint.Presentation p, string id, bool mute)

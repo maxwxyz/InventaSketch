@@ -144,6 +144,14 @@ namespace InventaSketch.AddIn.OnSlide
             ReplaceSettingChunks(key, value, (k, v) => Set(props, map, k, v), map.ContainsKey, k => Remove(map, k));
         }
 
+        internal static void RemoveSetting(PowerPoint.Presentation pres, string key)
+        {
+            var map = ByName(Props(pres));
+            Remove(map, key);
+            for (var i = 1; map.ContainsKey(key + "_" + i.ToString(CultureInfo.InvariantCulture)); i++)
+                Remove(map, key + "_" + i.ToString(CultureInfo.InvariantCulture));
+        }
+
         internal static void ReplaceSettingChunks(string key, string value, Action<string, string> write,
             Func<string, bool> exists, Action<string> remove)
         {

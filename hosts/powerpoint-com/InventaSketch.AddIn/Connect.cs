@@ -118,6 +118,7 @@ namespace InventaSketch.AddIn
                 // LibreOffice-drawn units on open.
                 _app.PresentationBeforeSave += (PowerPoint.Presentation pres, ref bool cancel) => MirrorModels(pres);
                 _app.AfterPresentationOpen += AdoptUnits;
+                _app.PresentationClose += OnSlide.ThresholdHistory.Close;
                 Log.Info($"Connected: InventaSketch {typeof(Connect).Assembly.GetName().Version}, PowerPoint {_app.Version}, "
                     + $"{(Environment.Is64BitProcess ? 64 : 32)} bit, CLR {Environment.Version}, language {_lang}, "
                     + $"mode {connectMode}, {watch.ElapsedMilliseconds} ms");
@@ -153,6 +154,7 @@ namespace InventaSketch.AddIn
         {
             try
             {
+                OnSlide.ThresholdHistory.BeforeSave(pres);
                 var n = OnSlide.DocumentMirror.Write(pres);
                 if (n > 0) Log.Info($"Mirrored {n} unit models into document properties");
             }
