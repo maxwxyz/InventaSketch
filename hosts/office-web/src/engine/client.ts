@@ -10,7 +10,10 @@ import type {
   CheckInfo, CheckLimit, CheckThresholds, RelationCitation, CrossingInfo, DesignationInfo, LineEndInfo, MediumColourInfo, ValueSettings, OtherPageNumerals,
 } from "./types";
 
+import type { ModelCodec } from "../office/model-reader";
+
 export interface EngineBackend {
+  modelCodec?: ModelCodec;
   /** Returns {"ok":true,"result":…} or {"ok":false,"error":"…"}. */
   call(method: string, requestJson: string): string;
 }
@@ -19,6 +22,7 @@ export class EngineError extends Error {}
 
 export class Engine {
   constructor(private readonly backend: EngineBackend) {}
+  get modelCodec(): ModelCodec | undefined { return this.backend.modelCodec; }
 
   call<T>(method: string, args: object = {}): T {
     const raw = this.backend.call(method, JSON.stringify(args));

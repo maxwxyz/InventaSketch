@@ -23,7 +23,9 @@ ATTR_MODEL = "isk:model"
 ATTR_BOUNDS = "isk:bounds"
 MODEL_PREFIX = "ISK_MODEL_"
 BOUNDS_PREFIX = "ISK_BOUNDS_"
-# Maximum length of one document property value; longer models continue in ISK_MODEL_<id>_1, _2 ...
+# The web host reads at most 255 characters from a custom string property.
+OFFICE_CHUNK = 255
+# Other, LibreOffice-only settings use the native limit.
 CHUNK = 60000
 
 _ID = re.compile(r"^[0-9A-Za-z_.-]{1,64}$")
@@ -60,6 +62,11 @@ def mirror_key(name):
     return name.rsplit("@", 1)[1] if "@" in name.rsplit(":", 1)[1] else parsed[1]
 
 
+def reserved_parents(keys):
+    """A unit named x_1 owns its base even if a different unit named x needs a first continuation."""
+    return {key.rsplit("_", 1)[0] for key in keys if re.search(r"_[1-9]\d*$", key)}
+
+
 def model_property(unit_id):
     return MODEL_PREFIX + unit_id
 
@@ -91,6 +98,19 @@ def join_chunks(read, base):
         parts.append(part)
         i += 1
     return "".join(parts)
+
+
+def remove_chunks(base, exists, remove, protected, start=0):
+    """Remove all consecutive parts of one value, stopping before another unit's independently owned base."""
+    if start == 0 and exists(base):
+        remove(base)
+    i = max(1, start)
+    while True:
+        name = "%s_%d" % (base, i)
+        if not exists(name) or protected(name):
+            break
+        remove(name)
+        i += 1
 
 
 def bounds_json(rect):

@@ -12,15 +12,15 @@ namespace InventaSketch.AddIn.OnSlide
     /// <summary>
     /// Document-level mirror of the unit models for exchange with LibreOffice (ADR-0006). LibreOffice drops PowerPoint
     /// shape tags, but keeps the shape name <c>ISK:&lt;type&gt;:&lt;id&gt;</c> and custom document properties. So before
-    /// saving, every unit's model goes to <c>ISK_MODEL_&lt;id&gt;</c> (chunks <c>_1</c>, <c>_2</c> … of 60 000 characters,
-    /// the LibreOffice extension's rule) and its drawn bounds to <c>ISK_BOUNDS_&lt;id&gt;</c>; after opening, units drawn by
+    /// saving, every unit's model goes to <c>ISK_MODEL_&lt;id&gt;</c> (chunks <c>_1</c>, <c>_2</c> … of 255 characters
+    /// for Office.js) and its drawn bounds to <c>ISK_BOUNDS_&lt;id&gt;</c>; after opening, units drawn by
     /// LibreOffice (named, with a mirrored model, without tags) get their tags back and become editable here.
     /// </summary>
     internal static class DocumentMirror
     {
         public const string ModelPrefix = "ISK_MODEL_";
         public const string BoundsPrefix = "ISK_BOUNDS_";
-        public const int Chunk = 60000;
+        public const int Chunk = 255;
         private const int StringProperty = 4; // msoPropertyTypeString
 
         private static readonly Regex UnitName = new(@"^ISK:(.+):([0-9A-Za-z_.-]{1,64})(?:@(m[0-9a-f]{32}))?$", RegexOptions.CultureInvariant);
@@ -209,8 +209,17 @@ namespace InventaSketch.AddIn.OnSlide
             var props = Props(pres);
             var map = ByName(props);
             var alive = new HashSet<string>(StringComparer.Ordinal);
+            var shapes = TopShapes(pres).ToList();
+            var reservedParents = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var s in shapes)
+            {
+                if (ParseName(s.Name) is not { } named) continue;
+                var key = Alias(s.Name) ?? named.Id;
+                var suffix = Regex.Match(key, @"^(.+)_[1-9]\d*$");
+                if (suffix.Success) reservedParents.Add(suffix.Groups[1].Value);
+            }
             var written = 0;
-            foreach (var s in TopShapes(pres))
+            foreach (var s in shapes)
             {
                 string id, model;
                 try
@@ -226,7 +235,7 @@ namespace InventaSketch.AddIn.OnSlide
                 }
                 catch { continue; }
                 var key = Alias(s.Name) ?? id;
-                if (!alive.Add(key))
+                if (reservedParents.Contains(key) || !alive.Add(key))
                 {
                     do { key = "m" + Guid.NewGuid().ToString("N"); } while (!alive.Add(key));
                     s.Name = $"ISK:{s.Tags["ISK_TYPE"]}:{id}@{key}";
@@ -234,8 +243,12 @@ namespace InventaSketch.AddIn.OnSlide
                 var b = ParseTagBounds(s.Tags[SketchUnits.BoundsTag]) ?? new[] { s.Left, s.Top, s.Width, s.Height };
                 var chunks = Chunks(ModelPrefix + key, model);
                 foreach (var (name, value) in chunks) Set(props, map, name, value);
-                for (var i = chunks.Count; map.ContainsKey(ModelPrefix + key + "_" + i.ToString(CultureInfo.InvariantCulture)); i++)
-                    Remove(map, ModelPrefix + key + "_" + i.ToString(CultureInfo.InvariantCulture));
+                for (var i = chunks.Count; ; i++)
+                {
+                    var piece = key + "_" + i.ToString(CultureInfo.InvariantCulture);
+                    if (map.ContainsKey(BoundsPrefix + piece) || !map.ContainsKey(ModelPrefix + piece)) break;
+                    Remove(map, ModelPrefix + piece);
+                }
                 // Units are drawn unrotated; a native rotation since then shows as a difference in LibreOffice.
                 Set(props, map, BoundsPrefix + key, BoundsJson(b[0], b[1], b[2], b[3], 0));
                 written++;
@@ -268,7 +281,9 @@ namespace InventaSketch.AddIn.OnSlide
             foreach (var (s, type, id) in candidates)
             {
                 var key = Alias(s.Name) ?? id;
-                var model = Join(n => Value(map, n), ModelPrefix + key);
+                var baseName = ModelPrefix + key;
+                var model = Join(n => n != baseName && map.ContainsKey(BoundsPrefix + n.Substring(ModelPrefix.Length))
+                    ? null : Value(map, n), baseName);
                 if (string.IsNullOrEmpty(model)) continue;
                 try
                 {

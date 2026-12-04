@@ -1,9 +1,10 @@
 // Loads the .NET WebAssembly engine published to _framework (scripts/engine.mjs) and exposes EngineExports.Call.
 
 import type { EngineBackend } from "./client";
+import type { ModelCodec } from "../office/model-reader";
 
 interface DotnetRuntime {
-  getAssemblyExports(assembly: string): Promise<{ InventaSketch: { Web: { Engine: { EngineExports: { Call(m: string, j: string): string; Version(): string } } } } }>;
+  getAssemblyExports(assembly: string): Promise<{ InventaSketch: { Web: { Engine: { EngineExports: ModelCodec & { Call(m: string, j: string): string; Version(): string } } } } }>;
 }
 
 interface DotnetModule {
@@ -20,5 +21,5 @@ export async function loadWasmEngine(frameworkUrl = new URL("_framework/", docum
   const runtime = await mod.dotnet.create();
   const exports = await runtime.getAssemblyExports("InventaSketch.Web.Engine");
   const api = exports.InventaSketch.Web.Engine.EngineExports;
-  return { backend: { call: (m, j) => api.Call(m, j) }, millis: performance.now() - started };
+  return { backend: { call: (m, j) => api.Call(m, j), modelCodec: api }, millis: performance.now() - started };
 }

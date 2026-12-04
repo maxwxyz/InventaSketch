@@ -55,7 +55,7 @@ describe("slides: reading units", () => {
     expect(isUnitShapeName("ISK_DIFF added 1")).toBe(false);
   });
 
-  it("reads the model from shape tags or the presentation mirror, once per unit", async () => {
+  it("reads each physical unit, including two roots sharing an engine ID", async () => {
     fakePowerPoint([
       { id: "256", shapes: [
         { id: "1", name: "ISK:mech.gear.spur:u1", tags: { ISK_ID: "u1", ISK_MODEL: "a" } },
@@ -67,7 +67,8 @@ describe("slides: reading units", () => {
     ], { ISK_M_u2: "m" });
     const slides = await readSlideUnits(caps);
     expect(slides.map((s) => s.slideId)).toEqual(["256", "257"]);
-    expect(slides[0].units).toEqual([{ unitId: "u1", payload: "a", shapeId: "1" }, { unitId: "u2", payload: "m", shapeId: "3" }]);
+    expect(slides[0].units).toEqual([{ unitId: "u1", payload: "a", shapeId: "1" }, { unitId: "u1", payload: "a", shapeId: "2" },
+      { unitId: "u2", payload: "m", shapeId: "3" }]);
     expect(slides[1].units).toEqual([{ unitId: "u3", payload: "xy", shapeId: "9" }]);
     expect((await readSlideUnits(caps, [1])).map((s) => s.index)).toEqual([1]);
     expect(await readSlideUnits({ ...caps, tags: false })).toEqual([]);

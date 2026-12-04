@@ -87,6 +87,10 @@ export class DocumentMirror {
   }
 
   model(id: string): string | undefined {
+    return this.modelParts(id)?.join("");
+  }
+
+  modelParts(id: string): string[] | undefined {
     if (!validId.test(id)) return undefined;
     const base = "ISK_MODEL_" + id;
     const first = this.value(base);
@@ -99,7 +103,7 @@ export class DocumentMirror {
       if (part === undefined) break;
       parts.push(part);
     }
-    return parts.join("");
+    return parts;
   }
 
   bounds(id: string): HostBounds | undefined {

@@ -7,10 +7,11 @@ import type { Engine } from "../engine/client";
 import { Session } from "../engine/client";
 import type { DrawCapabilities, EditorState, PlanUnit, PreflightFinding, SanitizeMode, SanitizeOptions, SanitizeReport } from "../engine/types";
 import type { HostCapabilities } from "./capabilities";
-import { joinTag, mirrorKey, nativeRotation, nativelyEdited, parseName, storedBounds, TAG_ID, TAG_MODEL, type BoxPt } from "./powerpoint";
+import { assertImportableUnits, joinTag, mirrorKey, nativeRotation, nativelyEdited, ownedTags, parseName, storedBounds, TAG_MODEL, type BoxPt } from "./powerpoint";
 import { DocumentMirror, LIMITS_KEY, parseThresholds } from "./document-mirror";
 import type { CheckThresholds } from "../engine/types";
 import { otherThan, slideNumerals } from "./numerals";
+import { UnitModelReader } from "./model-reader";
 
 type Bounds = BoxPt & { rotation?: number };
 
@@ -18,7 +19,7 @@ type Bounds = BoxPt & { rotation?: number };
  * A unit on a slide: its model and shape; `stored` (bounds when it was drawn) and `current` (bounds now) when known, so a
  * unit moved or resized in PowerPoint is placed where it is now before the engine works on it.
  */
-export interface SlideUnit { unitId: string; payload: string; shapeId: string; stored?: Bounds; current?: Bounds; checkThresholds?: CheckThresholds }
+export interface SlideUnit { unitId: string; payload: string; shapeId: string; mirrorId?: string; stored?: Bounds; current?: Bounds; checkThresholds?: CheckThresholds }
 export interface SlideUnits { index: number; slideId: string; units: SlideUnit[] }
 
 /** A preflight finding on a slide (1-based number) with the shape of its unit, if any. */
@@ -65,16 +66,17 @@ export async function readSlideUnits(caps: HostCapabilities, only?: number[]): P
         }
     await context.sync();
     const result = collections.map((c) => ({ index: c.index, slideId: c.slide.id, units: [] as SlideUnit[] }));
+    const models = new UnitModelReader(caps.modelCodec);
     for (const p of pending) {
-      const tags = new Map(p.tags.items.map((t) => [t.key.toUpperCase(), t.value]));
       const parsed = parseName(p.shape.name)!;
-      const unitId = tags.get(TAG_ID) ?? parsed.unitId;
+      const unitId = parsed.unitId;
+      const tags = ownedTags(new Map(p.tags.items.map(t => [t.key.toUpperCase(), t.value])), unitId, parsed.type);
       const key = parsed.mirrorId ?? unitId;
-      const payload = joinTag(TAG_MODEL, tags) || properties?.model(key) || joinTag(mirrorKey(key), mirrorTags);
+      const payload = await models.read(unitId, parsed.type, key, joinTag(TAG_MODEL, tags),
+        properties?.modelParts(key), joinTag(mirrorKey(key), mirrorTags));
       const slide = result.find((r) => r.index === p.index)!;
-      // A copy pasted inside PowerPoint keeps the unit id of its original: only the first one takes part.
-      if (!payload || slide.units.some((u) => u.unitId === unitId)) continue;
-      const unit: SlideUnit = { unitId, payload, shapeId: p.shape.id, checkThresholds };
+      if (!payload) continue;
+      const unit: SlideUnit = { unitId, payload, shapeId: p.shape.id, mirrorId: parsed.mirrorId, checkThresholds };
       const sh = p.shape;
       if ([sh.left, sh.top, sh.width, sh.height].every((v) => typeof v === "number")) {
         unit.current = { left: sh.left, top: sh.top, width: sh.width, height: sh.height };
@@ -95,17 +97,23 @@ const rect = (b: BoxPt) => ({ x: b.left, y: b.top, w: b.width, h: b.height });
  * (closeSession).
  */
 export function slideSession(engine: Engine, units: SlideUnit[], page: { w: number; h: number }, lang: string): { session: Session; owner: Map<string, string> } {
+  assertImportableUnits(units);
   const st: EditorState = engine.createSession(lang, page.w, page.h, units[0]?.checkThresholds);
   const session = new Session(engine, st.session);
   session.couple = false;
   const owner = new Map<string, string>();
-  for (const u of units) {
-    const s = session.importCompact(u.payload);
-    for (const id of s.selection) owner.set(id, u.shapeId);
-    if (u.stored && u.current && nativelyEdited({ unitId: u.unitId, type: "", stored: u.stored, current: u.current }))
-      session.hostTransform(s.selection, rect(u.stored), rect(u.current), nativeRotation(u.stored, u.current));
+  try {
+    for (const u of units) {
+      const s = session.importCompact(u.payload);
+      for (const id of s.selection) owner.set(id, u.shapeId);
+      if (u.stored && u.current && nativelyEdited({ unitId: u.unitId, type: "", stored: u.stored, current: u.current }))
+        session.hostTransform(s.selection, rect(u.stored), rect(u.current), nativeRotation(u.stored, u.current));
+    }
+    return { session, owner };
+  } catch (e) {
+    close(engine, session);
+    throw e;
   }
-  return { session, owner };
 }
 
 export function closeSession(engine: Engine, session: Session): void {

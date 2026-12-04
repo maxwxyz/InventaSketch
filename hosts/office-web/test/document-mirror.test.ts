@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { resolveExportSource, type ExportContext } from "../src/export";
+import { lang, setLang } from "../src/i18n";
 import { detectCapabilities, type HostCapabilities } from "../src/office/capabilities";
 import { DocumentMirror } from "../src/office/document-mirror";
+import { currentPresentation, type ModelCodec } from "../src/office/model-reader";
 import { deleteUnitShapes, nativeRotation, nativelyEdited, parseName, readPresentationThresholds, readSelectedUnits, writeNativeUnits, writePresentationThresholds, writeSvgUnit } from "../src/office/powerpoint";
 import { readSlideUnits } from "../src/office/slides";
 import { SlideSync, type SyncHost } from "../src/office/sync";
@@ -67,6 +70,21 @@ function fakeOffice(initial: Record<string, string> = {}) {
   return { properties, tags, shapes, insert, otherShapes, shape, select: (s: ReturnType<typeof shape>[]) => { selected = s; } };
 }
 
+function setupFile(slices: (number[] | null)[], size = slices.reduce((sum, s) => sum + (s?.length ?? 0), 0)) {
+  type Callback = (r: object) => void;
+  const close = vi.fn((cb: Callback) => cb({ status: "ok" }));
+  const open = vi.fn((_type: unknown, _opts: unknown, cb: Callback) => cb({ status: "ok", value: {
+    size, sliceCount: slices.length, closeAsync: close, getSliceAsync(i: number, done: Callback) {
+      const data = slices[i];
+      done(data === null ? { status: "error", error: { message: "I/O" } }
+        : { status: "ok", value: { index: i, size: data.length, data } });
+    },
+  } }));
+  vi.stubGlobal("Office", { AsyncResultStatus: { Succeeded: "ok" }, FileType: { Compressed: "compressed" },
+    PlatformType: { iOS: "iOS" }, context: { platform: "PC", document: { getFileAsync: open } } });
+  return { open, close };
+}
+
 afterEach(() => vi.unstubAllGlobals());
 
 describe("document-property interchange", () => {
@@ -108,7 +126,7 @@ describe("document-property interchange", () => {
     expect(fromSlide).toHaveLength(1);
     expect(fromSlide[0]).toMatchObject({ payload: unit.payload, stored: unit.stored, current: unit.current });
     f.insert("ISK:basic.rect:unit");
-    expect((await readSlideUnits(caps))[0].units).toHaveLength(1);
+    expect((await readSlideUnits(caps))[0].units).toHaveLength(2);
     await expect(writeNativeUnits([drawing("replacement", "native")], caps)).rejects.toThrow(/share a model ID/);
     expect(f.shapes).toHaveLength(2);
     expect(f.properties.values.get("ISK_MODEL_unit")).toBe(first);
@@ -123,6 +141,66 @@ describe("document-property interchange", () => {
     shape.tags.add("ISK_BOUNDS", JSON.stringify(bounds));
     f.tags.add("ISK_M_UNIT", "legacy");
     expect((await readSelectedUnits({ ...caps, customProperties: false }))[0]).toMatchObject({ payload: "legacy", stored: bounds });
+  });
+
+  it("reads each verified source in preference order without opening a file", async () => {
+    const f = fakeOffice({ ISK_MODEL_unit: "valid mirror" });
+    const shape = f.insert("ISK:basic.rect:unit", { ISK_MODEL: "damaged tag" });
+    f.tags.add("ISK_M_UNIT", "valid presentation");
+    const codec: ModelCodec = { IsDocumentModel: s => s.startsWith("valid "), RecoverDocumentModel: vi.fn() };
+    const host = { ...caps, modelCodec: codec };
+    expect((await readSlideUnits(host))[0].units[0].payload).toBe("valid mirror");
+    shape.tags.add("ISK_MODEL", "valid shape");
+    expect((await readSelectedUnits(host))[0].payload).toBe("valid shape");
+    shape.tags.add("ISK_ID", "other");
+    shape.tags.add("ISK_BOUNDS", "200;300;10;12");
+    expect((await readSelectedUnits(host))[0]).toMatchObject({ unitId: "unit", payload: "valid mirror", stored: undefined });
+    expect((await readSlideUnits(host))[0].units[0]).toMatchObject({ unitId: "unit", payload: "valid mirror" });
+    shape.tags.values.delete("ISK_ID");
+    shape.tags.add("ISK_MODEL", "damaged tag");
+    f.properties.add("ISK_MODEL_unit", "damaged mirror");
+    expect((await readSelectedUnits(host))[0].payload).toBe("valid presentation");
+    expect(codec.RecoverDocumentModel).not.toHaveBeenCalled();
+  });
+
+  it("reads and releases one snapshot for two clipped properties, checking both against their own live parts", async () => {
+    const prefix = "isk1:" + "a".repeat(250), alias = "m" + "2".repeat(32);
+    const f = fakeOffice({ ISK_MODEL_unit: prefix, ["ISK_MODEL_" + alias]: prefix, ISK_MODEL_unit_1: "other",
+      ISK_BOUNDS_unit_1: "{}" });
+    f.insert("ISK:basic.rect:unit");
+    f.otherShapes.push(f.shape("ISK:basic.rect:unit@" + alias));
+    const file = setupFile([[80, 75], [10, 20]]);
+    const recover = vi.fn((_bytes: Uint8Array, key: string) => key === alias ? "model 4 A" : "model 2 A");
+    const slides = await readSlideUnits({ ...caps, modelCodec: { IsDocumentModel: () => false, RecoverDocumentModel: recover } });
+    expect(slides.map(s => s.units[0].payload)).toEqual(["model 2 A", "model 4 A"]);
+    for (const [i, key] of ["unit", alias].entries())
+      expect(recover).toHaveBeenNthCalledWith(i + 1, Uint8Array.of(80, 75, 10, 20), key, "unit", "basic.rect", JSON.stringify([prefix]));
+    expect(file.open).toHaveBeenCalledTimes(1);
+    expect(file.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports unreadable metadata and prevents imports and live writes after a failed read", async () => {
+    const prefix = "isk1:" + "a".repeat(250);
+    const f = fakeOffice({ ISK_MODEL_unit: prefix });
+    f.insert("ISK:basic.rect:unit", { ISK_MODEL: "damaged" });
+    const host = { ...caps, modelCodec: { IsDocumentModel: () => false, RecoverDocumentModel: () => "" } };
+    const importCompact = vi.fn(), drawPlan = vi.fn();
+    const sync = new SlideSync({ host, session: () => ({ importCompact, drawPlan }) } as unknown as SyncHost);
+    await expect(sync.loadSelection()).rejects.toThrow(/unit/);
+    await expect(sync.insert()).rejects.toThrow(/unit/);
+    expect(importCompact).not.toHaveBeenCalled();
+    expect(drawPlan).not.toHaveBeenCalled();
+    expect(f.properties.values.get("ISK_MODEL_unit")).toBe(prefix);
+    expect(f.shapes).toHaveLength(1);
+  });
+
+  it("closes the Office file on a bad slice, missing bytes or excessive size", async () => {
+    for (const params of [{ slices: [[1], null], size: 2 }, { slices: [[1]], size: 2 },
+      { slices: [[1]], size: 64 * 1024 * 1024 + 1 }]) {
+      const file = setupFile(params.slices, params.size);
+      await expect(currentPresentation()).rejects.toThrow();
+      expect(file.close).toHaveBeenCalledTimes(1);
+    }
   });
 
   it("preserves a separate named unit in a colliding chunk namespace", () => {
@@ -164,6 +242,45 @@ describe("document-property interchange", () => {
     expect(f.shapes).toHaveLength(2);
     expect(f.shapes[0].tags.values.get("ISK_MODEL")).toBe("2 A");
     expect(parseName(f.shapes[1].name)?.mirrorId).toBeDefined();
+  });
+
+  it.each(["en", "de"] as const)("preserves both physical resistors and reports an unrepresentable export or import in %s", async language => {
+    const before = lang();
+    setLang(language);
+    try {
+      const first = "m" + "1".repeat(32), second = "m" + "2".repeat(32);
+      const payload = async (current: string) => {
+        const json = JSON.stringify({ format: "inventasketch-document", version: 1, pages: [{ id: "p", order: ["unit"] }],
+          objects: { unit: { id: "unit", type: "elec.resistor", params: { current } } } });
+        const bytes = await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
+        return "isk1:" + btoa(String.fromCharCode(...new Uint8Array(bytes)));
+      };
+      const two = await payload("2 A"), three = await payload("3 A");
+      const f = fakeOffice({ ["ISK_MODEL_" + first]: two, ["ISK_MODEL_" + second]: three });
+      const original = f.insert("ISK:elec.resistor:unit@" + first), copy = f.insert("ISK:elec.resistor:unit@" + second);
+      const message = language === "de" ? /teilen die Modell-ID unit/ : /share the model ID unit/;
+      const readSlide = async () => (await readSlideUnits(caps))[0];
+      const units = (await readSlide()).units;
+      expect(units.map(u => u.mirrorId)).toEqual([first, second]);
+      expect(units.map(u => u.payload)).toEqual([two, three]);
+      const imported = vi.fn(() => ({ selection: ["unit"] })), createSession = vi.fn(), adopt = vi.fn();
+      const sync = new SlideSync({ session: () => ({ importCompact: imported }), host: caps, adopt } as unknown as SyncHost);
+      await expect(sync.loadSelection()).rejects.toThrow(message);
+      expect(adopt).not.toHaveBeenCalled();
+      expect(imported).not.toHaveBeenCalled();
+      const settings = { engine: { createSession }, editor: {}, slideAccess: true, lang: language,
+        readSlide, checkSelection: () => sync.checkSelection() };
+      for (const selection of [[], ["unit"]]) {
+        const context = { ...settings, state: { selection, objects: [{ id: "unit" }], pageWidth: 254, pageHeight: 190 } } as unknown as ExportContext;
+        await expect(resolveExportSource(context)).rejects.toThrow(message);
+      }
+      expect(createSession).not.toHaveBeenCalled();
+      expect(f.shapes).toEqual([original, copy]);
+      expect([...f.properties.values.values()]).toEqual(units.map(u => u.payload));
+      f.select([copy]);
+      await sync.loadSelection();
+      expect(imported).toHaveBeenCalledWith(units[1].payload, undefined);
+    } finally { setLang(before); }
   });
 
   it("resolves a selected native primitive to its aliased group and uses the group's bounds", async () => {

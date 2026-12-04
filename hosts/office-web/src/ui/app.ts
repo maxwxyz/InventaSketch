@@ -10,6 +10,7 @@ import { download, editorExportScope, exportFileStem, exportPng, exportScopeLabe
 import { lang, resolveLang, setLang, t, type Lang } from "../i18n";
 import { drawCapabilities, noOffice, type HostCapabilities } from "../office/capabilities";
 import { SlideSync } from "../office/sync";
+import { assertImportableUnits } from "../office/powerpoint";
 import { checkSlides, cleanSlide, closeSession, compareWithPrevious, currentSlide, goToFinding, readCurrentSlideUnits, readSlideUnits, slideSession, type SlideFinding, type SlideUnits } from "../office/slides";
 import { alsoOn, continuationMap, designationOf, sameMap, slideDesignations } from "../office/designations";
 import { isNumberingAction, slideNumerals } from "../office/numerals";
@@ -115,7 +116,7 @@ export class App {
   constructor(private readonly opts: AppOptions) {
     this.engine = opts.engine;
     this.root = opts.root;
-    this.office = opts.office ?? noOffice;
+    this.office = { ...(opts.office ?? noOffice), modelCodec: opts.engine.modelCodec };
     this.settings = loadSettings();
     this.applyLanguage();
     this.applyTheme();
@@ -455,10 +456,13 @@ export class App {
   }
 
   /** The export scope as it is now: the selection, else the current slide, else the editor page (export.ts). */
-  private exportSource(): Promise<ExportSource> {
+  private async exportSource(): Promise<ExportSource> {
+    const sync = this.sync instanceof SlideSync ? this.sync : undefined;
+    await sync?.queue.idle();
     return resolveExportSource({
       engine: this.engine, editor: this.sessionObj, state: this.st, slideAccess: this.slideAccess, lang: lang(),
       readSlide: () => this.readCurrentSlide(),
+      checkSelection: sync ? () => sync.checkSelection() : undefined,
     });
   }
 
@@ -559,6 +563,7 @@ export class App {
   private async cleanSlides(req: CleanRequest): Promise<CleanTotals> {
     let totals = emptyTotals(req.value.seed ?? 0);
     if (req.scope === "selection" || !this.slideAccess) {
+      if (req.scope === "selection" && this.sync instanceof SlideSync) await this.sync.checkSelection();
       const ids = req.scope === "selection" ? [...this.st.selection] : [];
       const r = this.sessionObj.sanitize(ids, req.mode, req.value, lang());
       totals = addReport(totals, r.report);
@@ -572,6 +577,8 @@ export class App {
     const list: SlideUnits[] = req.scope === "all"
       ? await readSlideUnits(this.office)
       : [await this.readCurrentSlide()].filter((x): x is SlideUnits => !!x);
+    // Validate every requested slide before writing the first one.
+    for (const slide of list) assertImportableUnits(slide.units);
     const draw = drawCapabilities(this.office);
     const sync = this.sync as SlideSync;
     const inEditor = new Set(this.st.objects.map((o) => o.id));

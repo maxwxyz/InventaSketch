@@ -35,6 +35,14 @@ namespace InventaSketch.AddIn.Tests
         }
 
         [Fact]
+        public void NewModelPropertiesFitOfficeJsAndLegacyLongStringsStillJoin()
+        {
+            var value = "isk1:" + new string('x', 550);
+            Assert.Equal(new[] { 255, 255, 45 }, DocumentMirror.Chunks("ISK_MODEL_x", value).Select(c => c.Value.Length));
+            Assert.Equal(value, DocumentMirror.Join(n => n == "ISK_MODEL_x" ? value : null, "ISK_MODEL_x"));
+        }
+
+        [Fact]
         public void BoundsUseTheLibreOfficeFormat()
         {
             var json = DocumentMirror.BoundsJson(10.5f, 20f, 100.25f, 50f, 90);

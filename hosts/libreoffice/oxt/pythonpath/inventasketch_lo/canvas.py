@@ -253,6 +253,7 @@ class _DocEvents(unohelper.Base, XDocumentEventListener):
             if name in _GLOW_OFF:
                 self.att.glow.suspended += 1
                 self.att.glow.clear()
+                host.segment_model_properties(self.att.controller.getModel())
             elif name in _GLOW_ONCE:
                 self.att.glow.clear()
             elif name in _GLOW_BACK:

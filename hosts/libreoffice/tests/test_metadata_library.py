@@ -29,6 +29,7 @@ class Metadata(unittest.TestCase):
         self.assertEqual(metadata.mirror_key(copied), alias)
         self.assertEqual(metadata.mirror_key(metadata.unit_name("elec.resistor", uid)), uid)
         self.assertIsNone(metadata.mirror_key("ISK:elec.resistor:r1@broken"))
+        self.assertEqual(metadata.reserved_parents(["a", "a_1", "b_10", "letter_2x"]), {"a", "b"})
 
     def test_chunks(self):
         value = "isk1:" + "A" * 25
@@ -48,6 +49,25 @@ class Metadata(unittest.TestCase):
         self.assertEqual(metadata.parse_bounds('{"x":1,"y":2,"w":3,"h":4}')["r"], 0)  # written without rotation
         self.assertIsNone(metadata.parse_bounds("garbage"))
         self.assertIsNone(metadata.parse_bounds(None))
+
+    def test_large_model_is_read_and_removed_past_part_1000(self):
+        base = "ISK_MODEL_large"
+        model = "isk1:" + "Z" * (1023 * metadata.OFFICE_CHUNK)
+        parts = metadata.split_value(model, metadata.OFFICE_CHUNK)
+        store = dict(zip(metadata.chunk_names(base, len(parts)), parts))
+        self.assertEqual(len(parts), 1024)
+        self.assertEqual(metadata.join_chunks(store.get, base), model)
+        neighbor = base + "_1024"
+        store[neighbor] = "another unit"
+        def is_other_unit(name):
+            return name == neighbor
+
+        store[base], store[base + "_1"] = "short", " model"
+        metadata.remove_chunks(base, store.__contains__, store.pop, is_other_unit, start=2)
+        self.assertEqual(metadata.join_chunks(store.get, base), "short model")
+        self.assertEqual(set(store), {base, base + "_1", neighbor})
+        metadata.remove_chunks(base, store.__contains__, store.pop, is_other_unit)
+        self.assertEqual(store, {neighbor: "another unit"})
 
     def test_transform_needed(self):
         a = {"x": 10, "y": 10, "w": 50, "h": 20, "r": 0}

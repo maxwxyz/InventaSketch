@@ -1,8 +1,11 @@
 // Feature detection of the running Office host (requirement sets) and the matching engine draw capabilities.
 
 import type { DrawCapabilities } from "../engine/types";
+import type { ModelCodec } from "./model-reader";
 
 export interface HostCapabilities {
+  /** The loaded WebAssembly engine checks models and reads older custom properties from local PPTX bytes. */
+  modelCodec?: ModelCodec;
   /** Office.js present and initialised inside PowerPoint. */
   office: boolean;
   /** PowerPointApi 1.3: shape/presentation tags. */

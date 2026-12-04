@@ -10,6 +10,8 @@
 import type { CheckThresholds, PlanOp, PlanUnit } from "../engine/types";
 import type { HostCapabilities } from "./capabilities";
 import { DocumentMirror, LIMITS_KEY, parseThresholds, tagBounds, type HostBounds } from "./document-mirror";
+import { t } from "../i18n";
+import { UnitModelReader } from "./model-reader";
 
 export const TAG_ID = "ISK_ID";
 export const TAG_TYPE = "ISK_TYPE";
@@ -26,6 +28,8 @@ export interface BoxPt { left: number; top: number; width: number; height: numbe
 
 export interface UnitOnSlide {
   unitId: string;
+  shapeId?: string;
+  mirrorId?: string;
   type: string;
   payload?: string;
   checkThresholds?: CheckThresholds;
@@ -33,6 +37,15 @@ export interface UnitOnSlide {
   stored?: BoxPt & { rotation?: number };
   /** Current bounds on the slide. */
   current: BoxPt & { rotation?: number };
+}
+
+/** An engine document can contain only one object with each id; separate PowerPoint copies may share all those ids. */
+export function assertImportableUnits(units: readonly { unitId: string }[]): void {
+  const seen = new Set<string>();
+  for (const { unitId } of units) {
+    if (seen.has(unitId)) throw new Error(t("office.sharedModelId", unitId));
+    seen.add(unitId);
+  }
 }
 
 /** Splits a long tag value into chunks: KEY, KEY_2 … KEY_n (+ KEY_N = n when chunked). */
@@ -61,6 +74,12 @@ export function joinTag(key: string, tags: Map<string, string>): string | undefi
     s += part;
   }
   return s;
+}
+
+/** A stale tag copied from another drawing cannot identify the shape named by the host. */
+export function ownedTags(tags: Map<string, string>, id: string, type: string): Map<string, string> {
+  if ((tags.has(TAG_ID) && tags.get(TAG_ID) !== id) || (tags.has(TAG_TYPE) && tags.get(TAG_TYPE) !== type)) return new Map();
+  return tags;
 }
 
 /** Unit id from a shape name "ISK:<type>:<id>" or "ISK:<type>:<id>#n". */
@@ -249,33 +268,36 @@ async function replaceUnits(context: PowerPoint.RequestContext, slide: PowerPoin
     if (root) removals.push(root);
   }
 
-  const shared = new Map<string, { payload?: string; bounds?: HostBounds }>();
-  for (const root of roots) {
-    const oldKey = root.key;
-    const peers = roots.filter(other => other.key === oldKey);
-    if (peers.length < 2 && !shared.has(oldKey)) continue;
-    // Seed each physical mirror from the model on its own shape, before replacing the target drawing.
-    const local = caps.tags ? await readTags(context, root.shape.tags) : new Map<string, string>();
-    const old = shared.get(oldKey);
-    const baseline = old ?? { payload: mirror?.model(oldKey), bounds: mirror?.bounds(oldKey) };
-    const payload = joinTag(TAG_MODEL, local) ?? baseline.payload;
-    let stored = referenceBounds(local, baseline.bounds);
+  const models = new UnitModelReader(caps.modelCodec);
+  const duplicates = roots.filter(root => roots.some(other => other !== root && other.key === root.key));
+  const presentationTags = duplicates.length && caps.tags ? await readTags(context, context.presentation.tags) : new Map<string, string>();
+  const copies = [];
+  // Read and validate every independent model before changing any name, shape or document property.
+  for (const root of duplicates) {
+    const local = caps.tags ? ownedTags(await readTags(context, root.shape.tags), root.id, root.type) : new Map<string, string>();
+    const payload = await models.read(root.id, root.type, root.key, joinTag(TAG_MODEL, local),
+      mirror?.modelParts(root.key), joinTag(mirrorKey(root.key), presentationTags));
+    let stored = referenceBounds(local, mirror?.bounds(root.key));
     if (payload && !stored) {
       root.shape.load(caps.rotation ? "left,top,width,height,rotation" : "left,top,width,height");
       await context.sync();
       const sh = root.shape;
       stored = { left: sh.left, top: sh.top, width: sh.width, height: sh.height, rotation: caps.rotation ? sh.rotation : undefined };
     }
-    if (!old) shared.set(oldKey, baseline);
-    else {
+    copies.push({ root, oldKey: root.key, payload, stored });
+  }
+  const shared = new Set<string>();
+  for (const { root, oldKey, payload, stored } of copies) {
+    if (shared.has(oldKey)) {
       root.key = copyId();
       root.shape.name = unitName(root.type, root.id, root.key);
       for (const m of drawings.filter(d => d.member && d.slideId === root.slideId && d.key === oldKey)) {
-        if (peers.some(p => p !== root && p.slideId === root.slideId)) continue;
+        if (copies.some(c => c.root !== root && c.oldKey === oldKey && c.root.slideId === root.slideId)) continue;
         m.key = root.key;
         m.shape.name = root.shape.name + m.member;
       }
     }
+    shared.add(oldKey);
     if (payload && stored) mirror?.write(root.key, payload, stored);
     if (payload && caps.tags) mirrorTag(context.presentation.tags, root.key, payload);
   }
@@ -506,18 +528,31 @@ export async function readSelectedUnits(caps: HostCapabilities): Promise<UnitOnS
     const presentationTags = caps.tags ? await readTags(context, context.presentation.tags) : new Map<string, string>();
     const checkThresholds = mirror?.thresholds() ?? parseThresholds(presentationTags.get(LIMITS_KEY));
     const out: UnitOnSlide[] = [];
+    const models = new UnitModelReader(caps.modelCodec);
+    const seenShapes = new Set<string>();
+    const firstByKey = new Map<string, { index: number; member: boolean }>();
     for (const shape of selected) {
+      if (seenShapes.has(shape.id)) continue;
+      seenShapes.add(shape.id);
       const tags = caps.tags ? await readTags(context, shape.tags) : new Map<string, string>();
       const parsed = parseName(shape.name);
-      const unitId = tags.get(TAG_ID) ?? parsed?.unitId;
-      if (!unitId || out.some((u) => u.unitId === unitId)) continue;
+      const unitId = parsed?.unitId ?? tags.get(TAG_ID);
+      if (!unitId) continue;
       const key = parsed?.mirrorId ?? unitId;
-      const payload = joinTag(TAG_MODEL, tags) || mirror?.model(key) || joinTag(mirrorKey(key), presentationTags);
+      const member = /#\d+$/.test(shape.name);
+      const previous = firstByKey.get(key);
+      if (previous && member) continue;
+      const type = parsed?.type ?? tags.get(TAG_TYPE) ?? "";
+      const local = ownedTags(tags, unitId, type);
+      const payload = await models.read(unitId, type, key, joinTag(TAG_MODEL, local),
+        mirror?.modelParts(key), joinTag(mirrorKey(key), presentationTags));
       // A loose member has different bounds from the unit recorded in the mirror.
-      const stored = /#\d+$/.test(shape.name) ? undefined : storedBounds(tags, mirror, key);
+      const stored = member ? undefined : storedBounds(local, mirror, key);
       const current: UnitOnSlide["current"] = { left: shape.left, top: shape.top, width: shape.width, height: shape.height };
       if (caps.rotation) current.rotation = shape.rotation;
-      out.push({ unitId, type: tags.get(TAG_TYPE) ?? parsed?.type ?? "", payload, stored, current, checkThresholds });
+      const index = previous?.member ? previous.index : out.length;
+      if (!previous || previous.member) firstByKey.set(key, { index, member });
+      out[index] = { unitId, shapeId: shape.id, mirrorId: parsed?.mirrorId, type, payload, stored, current, checkThresholds };
     }
     return out;
   });

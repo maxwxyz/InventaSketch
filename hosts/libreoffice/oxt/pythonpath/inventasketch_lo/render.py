@@ -213,30 +213,43 @@ def get_doc_property(doc, name):
 def set_doc_property(doc, base, value):
     """Stores ``value`` under ``base`` in chunks; removes surplus old chunks."""
     props = _user_props(doc)
-    parts = metadata.split_value(value)
+    shared = base.startswith(metadata.MODEL_PREFIX) or base == "ISK_CHECK_LIMITS"
+    parts = metadata.split_value(value, metadata.OFFICE_CHUNK if shared else metadata.CHUNK)
     for name, part in zip(metadata.chunk_names(base, len(parts)), parts):
         if props.getPropertySetInfo().hasPropertyByName(name):
             props.setPropertyValue(name, part)
         else:
             props.addProperty(name, REMOVABLE, part)
-    i = len(parts)
-    while props.getPropertySetInfo().hasPropertyByName("%s_%d" % (base, i)):
-        props.removeProperty("%s_%d" % (base, i))
-        i += 1
+    _remove_parts(props, base, len(parts))
 
 
 def remove_doc_property(doc, base):
-    props = _user_props(doc)
-    for name in [base] + ["%s_%d" % (base, i) for i in range(1, 1000)]:
-        if not props.getPropertySetInfo().hasPropertyByName(name):
-            if name != base:
-                break
-            continue
-        props.removeProperty(name)
+    _remove_parts(_user_props(doc), base, 0)
+
+
+def _remove_parts(props, base, start):
+    def exists(name):
+        return props.getPropertySetInfo().hasPropertyByName(name)
+
+    def protected(name):
+        return base.startswith(metadata.MODEL_PREFIX) and exists(metadata.bounds_property(name[len(metadata.MODEL_PREFIX):]))
+
+    metadata.remove_chunks(base, exists, props.removeProperty, protected, start)
 
 
 def doc_property_names(doc):
     return [p.Name for p in _user_props(doc).getPropertySetInfo().getProperties()]
+
+
+def model_property_value(doc, key):
+    base = metadata.model_property(key)
+
+    def read(name):
+        if name != base and get_doc_property(doc, metadata.bounds_property(name[len(metadata.MODEL_PREFIX):])) is not None:
+            return None
+        return get_doc_property(doc, name)
+
+    return metadata.join_chunks(read, base)
 
 
 def store_unit(doc, shape, unit):
@@ -262,7 +275,7 @@ def read_unit(doc, shape):
     source = "attributes"
     if not payload:
         key = (metadata.mirror_key(shape.Name) if parsed else None) or unit_id
-        payload = metadata.join_chunks(lambda n: get_doc_property(doc, n), metadata.model_property(key))
+        payload = model_property_value(doc, key)
         bounds = get_doc_property(doc, metadata.bounds_property(key))
         source = "document"
     if not payload:

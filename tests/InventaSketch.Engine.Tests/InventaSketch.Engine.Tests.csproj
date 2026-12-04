@@ -11,5 +11,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\InventaSketch.Engine\InventaSketch.Engine.csproj" />
+    <Compile Include="..\..\hosts\office-web\engine\LegacyDocumentModel.cs" Link="WebHost\LegacyDocumentModel.cs" />
+    <EmbeddedResource Include="Fixtures\libreoffice-old-custom.xml" />
   </ItemGroup>
 </Project>

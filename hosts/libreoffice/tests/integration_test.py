@@ -187,6 +187,13 @@ def doc_props(doc):
     return {p.Name: str(props.getPropertyValue(p.Name)) for p in props.getPropertySetInfo().getProperties()}
 
 
+def joined_property(properties, base):
+    parts = [properties.get(base, "")]
+    while "%s_%d" % (base, len(parts)) in properties:
+        parts.append(properties["%s_%d" % (base, len(parts))])
+    return "".join(parts)
+
+
 def unit_by_type(page, unit_type):
     for name, s in units_of(page).items():
         if name.split(":")[1] == unit_type:
@@ -382,11 +389,7 @@ def powerpoint_phase(office, path, out):
             if resistor is None:
                 return []
             base = key(resistor.Name)
-            payload = properties.get(base, "")
-            j = 1
-            while "%s_%d" % (base, j) in properties:
-                payload += properties["%s_%d" % (base, j)]
-                j += 1
+            payload = joined_property(properties, base)
             data = json.loads(gzip.decompress(base64.b64decode(payload[5:])))
             uid = resistor.Name.rsplit(":", 1)[1].split("@", 1)[0]
             result.append(data["objects"][uid]["params"].get("current"))
@@ -428,6 +431,8 @@ def powerpoint_phase(office, path, out):
         reopened = office.load(edited)
         saved = currents(reopened)
         check("fromPowerPoint.reopenedDistinctValues", saved == ["2 A", "4 A"], str(saved))
+        lengths = {n: len(value) for n, value in doc_props(reopened).items() if n.startswith("ISK_MODEL_")}
+        check("fromPowerPoint.allModelPartsFitOfficeJs", len(lengths) >= 4 and max(lengths.values()) <= 255, str(lengths))
         office.close(reopened)
 
 
@@ -654,6 +659,7 @@ def compare_phase(office, out, logs):
         office.close(doc)
         return
     copy.remove(gears[1])
+    edited_id = attribute(gears[0], "isk:id")
     select_shapes(office, doc, [gears[0]])
     office.run(doc, "setView?view=side")
     select_shapes(office, doc, [])
@@ -671,8 +677,15 @@ def compare_phase(office, out, logs):
     check("compare.removedAgain", not left, ", ".join(left))
     # Reading the copy restored the unit names from the attributes (the name carries the id in .pptx).
     names = sorted(units_of(copy))
-    check("compare.unitNamesRestored", all(n == "ISK:%s:%s" % (attribute(s, "isk:type"), attribute(s, "isk:id"))
-                                           for n, s in units_of(copy).items()), ", ".join(names))
+    import re
+    check("compare.unitNamesRestored", all(re.fullmatch(re.escape("ISK:%s:%s" % (
+        attribute(s, "isk:type"), attribute(s, "isk:id"))) + r"(?:@m[0-9a-f]{32})?", n)
+        for n, s in units_of(copy).items()), ", ".join(names))
+    twins = [next(s for s in units_of(page).values() if attribute(s, "isk:id") == edited_id) for page in (first, copy)]
+    keys = ["ISK_MODEL_" + s.Name.rsplit(":", 1)[1].rsplit("@", 1)[-1] for s in twins]
+    props = doc_props(doc)
+    check("compare.separateEditedModels", keys[0] != keys[1] and joined_property(props, keys[0]) != joined_property(props, keys[1])
+          and all(joined_property(props, key) == attribute(s, ATTR_MODEL) for key, s in zip(keys, twins)), ", ".join(keys))
     office.close(doc)
 
 

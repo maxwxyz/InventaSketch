@@ -1711,26 +1711,34 @@ def _separate_mirrors(doc, ids):
     """Copied slides retain their object ids. Give each occurrence its own model property before changing one."""
     import uuid
     owners = {}
+    keys = set()
     for shape in _document_shapes(doc):
         parsed = metadata.parse_name(shape.Name)
-        if parsed and parsed[1] in ids:
-            owners.setdefault(metadata.mirror_key(shape.Name), []).append((parsed, shape))
+        if parsed:
+            key = metadata.mirror_key(shape.Name)
+            keys.add(key)
+            if parsed[1] in ids:
+                owners.setdefault(key, []).append((parsed, shape))
+    reserved = metadata.reserved_parents(keys)
     for key, copies in owners.items():
-        if len(copies) == 1:
+        if len(copies) == 1 and key not in reserved:
             continue
-        old_model = metadata.join_chunks(lambda n: render.get_doc_property(doc, n), metadata.model_property(key))
+        old_model = render.model_property_value(doc, key)
         old_bounds = render.get_doc_property(doc, metadata.bounds_property(key))
         for i, ((unit_type, uid), shape) in enumerate(copies):
             model = render.read_attribute(shape, metadata.ATTR_MODEL) or old_model
             if not model:
                 continue
             bounds = render.read_attribute(shape, metadata.ATTR_BOUNDS) or old_bounds
-            new_key = "m" + uuid.uuid4().hex if i else key
+            new_key = "m" + uuid.uuid4().hex if i or key in reserved else key
             render.set_doc_property(doc, metadata.model_property(new_key), model)
             if bounds:
                 render.set_doc_property(doc, metadata.bounds_property(new_key), bounds)
-            if i:
+            if new_key != key:
                 shape.Name = metadata.unit_name(unit_type, uid, new_key)
+        if key in reserved and old_model:
+            render.remove_doc_property(doc, metadata.model_property(key))
+            render.remove_doc_property(doc, metadata.bounds_property(key))
 
 
 def cleanup_properties(doc):
@@ -1744,3 +1752,28 @@ def cleanup_properties(doc):
         except Exception:
             pass
     return removed
+
+
+def segment_model_properties(doc):
+    """Migrate full native strings before saving, including units on slides that were never selected."""
+    names = set(render.doc_property_names(doc))
+    oversized = {name for name in names if name.startswith(metadata.MODEL_PREFIX)
+                 and len(render.get_doc_property(doc, name) or "") > metadata.OFFICE_CHUNK}
+    if not oversized:
+        return
+    owners = {metadata.mirror_key(s.Name): metadata.parse_name(s.Name)[1] for s in _document_shapes(doc)
+              if metadata.parse_name(s.Name)}
+    conflicts = metadata.reserved_parents(owners) & owners.keys()
+    if conflicts:
+        _separate_mirrors(doc, {owners[key] for key in conflicts})
+    bases = {metadata.model_property(key) for key in owners if key not in conflicts}
+    for base in bases:
+        parts = []
+        name = base
+        needs_split = False
+        while name in names and (name == base or name not in bases):
+            parts.append(render.get_doc_property(doc, name))
+            needs_split |= name in oversized
+            name = "%s_%d" % (base, len(parts))
+        if needs_split:
+            render.set_doc_property(doc, base, "".join(parts))

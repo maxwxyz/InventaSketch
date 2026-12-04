@@ -50,7 +50,8 @@ const unitShape = (id: string, unit: string, payload: string, extra: Partial<Fak
 
 describe("several units selected on the slide", () => {
   it("are all loaded into the editor and selected together (export and clean follow the slide's selection)", async () => {
-    fakePowerPoint([unitShape("1", "u1", "a"), unitShape("2", "u1", "a"), unitShape("3", "u2", "b,c")]);
+    // Two selected primitives of a native group can resolve to the same physical root.
+    fakePowerPoint([unitShape("1", "u1", "a"), unitShape("1", "u1", "a"), unitShape("3", "u2", "b,c")]);
     const { session, calls } = fakeEngine();
     const adopted: { state: EditorState; reason: string }[] = [];
     const sync = new SlideSync({

@@ -70,6 +70,8 @@ export interface ExportContext {
   slideAccess: boolean;
   /** Reads the shown slide's units (undefined when that is not possible). */
   readSlide: () => Promise<SlideUnits | undefined>;
+  /** Checks that the current PowerPoint selection can be represented by one editor selection. */
+  checkSelection?: () => Promise<void>;
   lang: string;
 }
 
@@ -79,7 +81,10 @@ export async function resolveExportSource(c: ExportContext): Promise<ExportSourc
     scope, session: c.editor, ids, monochrome: !!c.state.monochrome, empty: !c.state.objects.length, dispose: () => undefined,
   });
   const scope = editorExportScope(c.state, c.slideAccess);
-  if (scope.kind === "selection") return editor(scope, [...c.state.selection]);
+  if (scope.kind === "selection") {
+    await c.checkSelection?.();
+    return editor(scope, [...c.state.selection]);
+  }
   if (scope.kind === "page") return editor(scope);
   const slide = await c.readSlide();
   if (!slide) return editor({ kind: "page" });

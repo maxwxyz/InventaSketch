@@ -19,6 +19,16 @@ namespace InventaSketch.Web.Engine
         /// <summary>Engine version, modules and method list (JSON).</summary>
         [JSExport]
         public static string Version() => EngineApi.Default.Version();
+
+        /// <summary>Validates a compact model and its owning object or assembly before accepting a host tag.</summary>
+        [JSExport]
+        public static bool IsDocumentModel(string payload, string unitId, string unitType) =>
+            LegacyDocumentModel.IsModel(payload, unitId, unitType);
+
+        /// <summary>Recovers an Office.js-clipped property from the local document snapshot. Empty on mismatch.</summary>
+        [JSExport]
+        public static string RecoverDocumentModel(byte[] pptxBytes, string mirrorId, string unitId, string unitType, string livePartsJson) =>
+            LegacyDocumentModel.Recover(pptxBytes, mirrorId, unitId, unitType, livePartsJson);
     }
 
     internal static class Program

@@ -4,7 +4,7 @@
 import type { Session } from "../engine/client";
 import type { CheckThresholds, DrawCapabilities, EditorState, PlanUnit } from "../engine/types";
 import type { HostCapabilities } from "./capabilities";
-import { deleteUnitShapes, nativeRotation, nativelyEdited, readSelectedUnits, writePresentationThresholds, writeUnits, type BoxPt } from "./powerpoint";
+import { assertImportableUnits, deleteUnitShapes, nativeRotation, nativelyEdited, readSelectedUnits, writePresentationThresholds, writeUnits, type BoxPt } from "./powerpoint";
 import { WorkQueue } from "./workqueue";
 
 export interface SyncHost {
@@ -41,6 +41,7 @@ export class SlideSync {
   private touched = new Set<string>();
   private touchedAll = false;
   private pendingLimits?: CheckThresholds;
+  private selectionIssue?: Error;
   lastNotes: string[] = [];
 
   constructor(private readonly h: SyncHost) {}
@@ -61,6 +62,7 @@ export class SlideSync {
   /** Draws the given objects (default: all) onto the current slide and tracks them for live updates. */
   insert(ids?: string[]): Promise<PlanUnit[]> {
     return this.queue.run(async () => {
+      if (this.selectionIssue) throw this.selectionIssue;
       const plan = this.h.session().drawPlan(ids && ids.length ? ids : undefined, this.h.draw);
       const stale = this.staleFor(plan.units);
       for (const u of plan.units) this.units.set(u.id, u.objectIds);
@@ -74,10 +76,12 @@ export class SlideSync {
    * newest state (coalesced; at most one pending write). Without change information every tracked unit is redrawn.
    */
   scheduleLive(state: EditorState): Promise<void> {
+    if (this.selectionIssue) return Promise.reject(this.selectionIssue);
     if (this.units.size === 0) return Promise.resolve();
     if (state.changed === undefined) this.touchedAll = true;
     else for (const id of [...state.changed, ...(state.dependents ?? [])]) this.touched.add(id);
     return this.queue.latest("live", async () => {
+      if (this.selectionIssue) throw this.selectionIssue;
       const touched = this.touchedAll ? undefined : new Set(this.touched);
       this.touched.clear();
       this.touchedAll = false;
@@ -100,7 +104,7 @@ export class SlideSync {
     if (this.writing) return Promise.resolve();
     return this.queue.latest("read", async () => {
       if (this.writing) return;
-      const list = (await readSelectedUnits(this.h.host)).filter((u) => !!u.payload);
+      const list = (await this.readImportableSelection()).filter((u) => !!u.payload);
       if (!list.length) return;
       const session = this.h.session();
       let st: EditorState | undefined;
@@ -125,6 +129,25 @@ export class SlideSync {
       }
       this.h.adopt(st!, edited ? "native-edit" : "loaded");
     });
+  }
+
+  /** Check the actual host selection before exporting a cached editor selection (a failed import leaves it intact). */
+  async checkSelection(): Promise<void> {
+    await this.queue.run(() => this.readImportableSelection());
+  }
+
+  private async readImportableSelection() {
+    try {
+      const selected = await readSelectedUnits(this.h.host);
+      assertImportableUnits(selected);
+      this.selectionIssue = undefined;
+      return selected;
+    } catch (e) {
+      this.selectionIssue = e as Error;
+      this.touched.clear();
+      this.touchedAll = false;
+      throw e;
+    }
   }
 
   /**
