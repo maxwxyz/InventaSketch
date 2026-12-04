@@ -208,7 +208,7 @@ The version comes from `Directory.Build.props`. The package script needs a .NET 
 - `UserDefinedAttributes` (namespace `urn:inventasketch:shape:1`): `isk:id`, `isk:type`, `isk:model` (compact model
   `isk1:`), `isk:bounds` (host rectangle in pt and `RotateAngle` after drawing). LibreOffice groups have no
   `UserDefinedAttributes`, so for groups they sit on the group's first leaf shape.
-- Document mirror: user-defined document properties `ISK_MODEL_<id>` (chunked `_1`, `_2` … at 60 000 characters) and
+- Document mirror: user-defined document properties `ISK_MODEL_<id>` (chunks of up to 255 characters, with suffixes `_1`, `_2` …) and
   `ISK_BOUNDS_<id>`. Reading prefers the attributes and falls back to the document properties.
 - Editing (view switch, redraw, numeral and every operation of the selection panel) runs in a page session (see
   Architecture): stored models imported, a native move/resize (`hostTransform` from the stored to the current

@@ -17,10 +17,11 @@ Der Windows-Desktop-Lauf vom 04.12.2026 bestand alle 22 Prüfungen. Die Getriebe
 
 - `release-gearbox` misst das skriptgesteuerte Platzieren der geforderten zwei Wellen, vier Zahnräder, vier Lager, des Leistungsflusspfeils und der Beschriftungen. Es prüft Zahnradpaare, Lage der Bauteile auf den Wellen und den Wechsel zur Seitenansicht. Für das Ein-Minuten-Bedienziel ist zusätzlich die Zeit eines Benutzers zu messen.
 - `release-figure` erstellt eine Abbildung mit gekrümmter Bezugszeichenlinie und Schraffur, führt das EPA-Profil aus, schaltet die Folie im Menüband auf Schwarzweiß und exportiert SVG, PDF und PNG. Die PNG-Prüfung untersucht Stichproben auf verbliebene Farbe.
-- `release-roundtrip` kopiert einen bearbeitbaren Widerstand auf eine andere Folie und öffnet die `.pptx` zweimal erneut. Nach einer Änderung an der Kopie müssen Originalwert und geänderter Wert unabhängig erhalten bleiben.
-- **Hostübergreifender Kopiertest in Nachprüfung.** Im Lauf vom 04.12.2026 konnten native PowerPoint-Kopien auf verschiedenen Folien dieselbe Einheiten-ID behalten. Der COM-interne Speicherrundlauf erhielt beide Werte. Ein allein über diese ID adressierter Dokumentspiegel konnte die Kopien beim Austausch verwechseln. Zur Abnahme gehören unabhängiges Bearbeiten beider Einheiten derselben Datei in LibreOffice, Speichern und Prüfen beider Werte beim erneuten Öffnen in PowerPoint.
-- Auf demselben Windows-Rechner zeigte PowerPoint bei aktiver COM-Registrierung einen nativen InventaSketch-Reiter. Bei deaktivierter COM-Registrierung erschien ein Web-Reiter mit „Editor öffnen“. Das erste lokal paketierte Office.js-Bundle meldete die Engine bereit, zeigte 1.790 Katalogeinträge und fügte ein Zahnrad ein. Nach Duplizieren der Folie in PowerPoint und Speichern enthielten beide Folien je 256 benannte native Zeichnungsteile ohne Gruppe. Belegdatei: `local-resources/20261204-officejs.pptx`. Die Abnahme des neueren Metadaten-Builds sowie die Hostläufe in PowerPoint im Browser und auf dem Mac stehen aus. [Host-Fähigkeitsmatrix](hosts/capability-matrix.md)
-- Der LibreOffice-Grundlauf unter Windows bestand 138 Integrationsprüfungen. Die aktualisierte Erweiterung bestand 26 weitere gezielte Prüfungen einschließlich Rückgängig und `.odp`-/`.pptx`-Speicherung. Die Hostläufe unter macOS und Linux stehen aus.
+- `release-roundtrip` kopiert einen bearbeitbaren Widerstand auf eine andere Folie und öffnet die `.pptx` zweimal erneut. Der erweiterte Lauf bestand alle zwölf Prüfungen, einschließlich der gespeicherten Modellschlüssel, Segmentlängen und unabhängigen Werte 2 A und 3 A.
+- **Bearbeitbare Kopien auf unterschiedlichen Folien.** Kopien behalten ihre Engine-Verweise und erhalten eigene Schlüssel in den Dokumenteigenschaften. PowerPoint unter Windows speicherte einen Widerstand mit 2 A und seine Kopie mit 3 A. Impress las beide Werte, änderte die Kopie auf 4 A und öffnete die gespeicherte PPTX erneut. Das Original blieb bei 2 A. Dabei ließ sich in PowerPoint für Windows eine Office.js-Grenze von 255 Zeichen je Texteigenschaft nachweisen. COM und LibreOffice speichern Modelle jetzt in Abschnitten von höchstens 255 Zeichen. Impress wandelt beim Speichern auch die Eigenschaften unveränderter älterer Modelle um.
+- Unter Windows zeigte PowerPoint mit aktiviertem COM-Add-in einen nativen InventaSketch-Reiter. Bei deaktivierter COM-Registrierung erschien ein Web-Reiter. Das Web-Add-in fügte ein Zahnrad aus seinem Katalog mit 1.790 Einträgen ein. Nach dem Duplizieren der Folie und dem Speichern enthielten beide Folien jeweils 256 benannte native Teile. Der Office.js-Aufgabenbereich las auch die beiden aus Impress zurückgegebenen Widerstände mit 2 A und 4 A. Für PowerPoint im Browser und auf dem Mac stehen eigene Abnahmen aus. [Host-Fähigkeitsmatrix](hosts/capability-matrix.md)
+- Der Windows-Lauf von LibreOffice mit der PowerPoint-Testdatei bestand 152 Integrationsprüfungen in Impress, Draw und Calc. Dazu gehörten das unveränderte ältere Original, die unabhängig bearbeitete Kopie und das erneute Öffnen der gespeicherten Dateien.
+- Zurück in PowerPoint für Windows las das COM-Add-in unmittelbar nach der Folienauswahl 2 A und 4 A aus der Rückdatei. Es änderte den zweiten Widerstand auf 5 A und öffnete die gespeicherte Kopie mit 2 A und 5 A erneut. Der Test kontrollierte beide Modelle zusätzlich direkt in der Datei. Reproduzierbar mit `tests/powerpoint-com/Invoke-IskReturnedCopy.ps1` und der von Impress zurückgegebenen PPTX.
 
 ## Phase 0 – Grundlagen (in Arbeit)
 
@@ -55,8 +56,8 @@ Punktbearbeitung und Rahmenauswahl von Punkten, Verankern, Kreismenü (8 Einträ
 schwebende Leiste mit abstrakten Symbolen, Text bearbeiten, Menüband wie Slidemax (Struktur, Werkzeuge, Beschriftung,
 Farbe, Text, Layout, Elemente, Extras), native Formatierung im Modell, Schwarz-Weiß, Datenexporte,
 Seitenleisten-Editor mit Live-Synchronisation, Installationspaket. Dunkles Office: Leiste, Kreismenü und
-Piktogramme in beiden Designs gerendert und geprüft (21.11.2026). Offen: COM-Vorrang vor dem Web-Add-in
-(`EquivalentAddins`) ungetestet (braucht das mit dem Zertifikat des Maintainers installierte Web-Add-in).
+Piktogramme in beiden Designs gerendert und geprüft (21.11.2026). Der COM-Vorrang vor dem Web-Add-in
+(`EquivalentAddins`) wurde am 04.12.2026 in PowerPoint für Windows verifiziert.
 
 ## Phase 3 – LibreOffice-Erweiterung
 
@@ -947,7 +948,6 @@ Schein, Einfügestellen). Noch offen:
 - COM-Feinschliff 21.11.2026 (Maintainer: „bringe COM-Add-in auf Stand“): Die Leiste verdeckt keine anderen Elemente mehr,
   bis zu drei passende Teile direkt in der Leiste, innere Ecken docken nicht an, Antriebe nehmen ihre Welle mit, Riemen
   und Ketten folgen ihren Scheiben, Piktogramme für Formen, Füllungen, Leitungsführung, Wandarten und Fluid-Leitungsarten.
-  Offen für COM: weitere Exporte; Vorrang-Test `EquivalentAddins` (braucht das Web-Add-in mit dem Zertifikat des
-  Maintainers).
+  Weitere Exporte für COM stehen aus.
 - Prüfen, welcher Office.js-Metadatenspeicher Kopieren/Einfügen und erneutes Öffnen unter Windows/Mac/Web übersteht (ADR-0006).
 - Den (Vektor-)PDF-Writer für den Export auf Engine-Seite festlegen.

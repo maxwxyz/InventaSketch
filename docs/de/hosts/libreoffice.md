@@ -226,8 +226,8 @@ Die Version stammt aus `Directory.Build.props`. Das Packskript braucht ein .NET-
 - `UserDefinedAttributes` (Namensraum `urn:inventasketch:shape:1`): `isk:id`, `isk:type`, `isk:model` (kompaktes Modell
   `isk1:`), `isk:bounds` (Rechteck in pt und `RotateAngle` nach dem Zeichnen). Gruppen haben in LibreOffice keine
   `UserDefinedAttributes`; bei Gruppen stehen sie daher an der ersten Einzelform der Gruppe.
-- Spiegel im Dokument: benutzerdefinierte Dokumenteigenschaften `ISK_MODEL_<id>` (in Teilstücken `_1`, `_2` … ab
-  60 000 Zeichen) und `ISK_BOUNDS_<id>`. Gelesen werden zuerst die Attribute, sonst die Dokumenteigenschaften.
+- Der Dokumentspiegel verwendet die benutzerdefinierten Eigenschaften `ISK_MODEL_<id>` (Teilstücke mit bis zu
+  255 Zeichen, Suffixe `_1`, `_2` …) und `ISK_BOUNDS_<id>`. Gelesen werden zuerst die Attribute, sonst die Dokumenteigenschaften.
 - Bearbeiten (Ansicht wechseln, neu zeichnen, Bezugszeichen und jede Operation des Auswahl-Panels) läuft in einer
   Seitensitzung (siehe Architektur): gespeicherte Modelle importiert, natives Verschieben/Skalieren (`hostTransform`
   vom gespeicherten zum aktuellen Rechteck) oder native Drehung (um die Mitte) übernommen, Engine-Operation ausgeführt

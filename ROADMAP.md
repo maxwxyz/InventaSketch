@@ -15,10 +15,11 @@ The Windows desktop run on 2026-12-04 passed all 22 checks. The gearbox took 11.
 
 - `release-gearbox` measures scripted placement of the specified two shafts, four gears, four bearings, power-flow arrow and labels. It checks the gear pairs, shaft alignment and the side-view switch. Record a separate timed user trial for the one-minute usability criterion.
 - `release-figure` builds a figure with a curved reference numeral and hatching, runs the EPO profile, switches the slide to black and white through the ribbon and exports SVG, PDF and PNG. The PNG check samples the drawing for remaining colour.
-- `release-roundtrip` copies an editable resistor to another slide and reopens its `.pptx` twice. After changing the copy, both the original value and the edited value must persist independently.
-- **Cross-host copy regression under verification.** In the 2026-12-04 run, native PowerPoint copies on different slides could retain the same unit identifier. The COM-only round trip preserved both values, but a document mirror keyed only by that identifier could conflate the copies on exchange. Release acceptance requires independently editing the two units after loading the same file in LibreOffice, saving, and checking both values again in PowerPoint.
-- On the same Windows PowerPoint installation, enabling COM showed one native InventaSketch tab. Disabling COM showed one web tab with “Editor öffnen”. The first locally packaged Office.js build reported its engine ready, listed 1,790 catalog entries and inserted a gear. After duplicating the slide in PowerPoint and saving, both slides contained 256 named native drawing parts without a group. Evidence: `local-resources/20261204-officejs.pptx`. Acceptance of the newer metadata build, PowerPoint in a browser and PowerPoint for Mac remains open. [Host capability matrix](docs/en/hosts/capability-matrix.md)
-- The Windows LibreOffice baseline passed 138 integration checks. The updated extension passed 26 further focused checks including undo and `.odp`/`.pptx` persistence. The macOS and Linux host runs remain open.
+- `release-roundtrip` copies an editable resistor to another slide and reopens its `.pptx` twice. The expanded run passed all 12 checks, including the saved mirror keys, segment lengths and independent 2 A and 3 A values.
+- **Editable copies on separate slides.** Copies keep their engine references and receive distinct document-property keys. Windows PowerPoint saved a 2 A resistor and its 3 A copy. Impress read both values, changed the copy to 4 A and reopened the saved PPTX with the original still at 2 A. This exchange also reproduced a Windows PowerPoint Office.js limit of 255 characters per string property. COM and LibreOffice now write the model in segments of at most 255 characters. Saving through Impress also converts untouched legacy model properties.
+- In Windows PowerPoint, enabling COM showed one native InventaSketch tab. Disabling COM showed one web tab. The Office.js build inserted a gear from its 1,790-entry catalog. Duplicating the slide and saving preserved 256 named native parts per slide. The Office.js task pane also read the two resistors returned by Impress at 2 A and 4 A. PowerPoint in a browser and PowerPoint for Mac still require separate acceptance. [Host capability matrix](docs/en/hosts/capability-matrix.md)
+- The Windows LibreOffice run with the PowerPoint fixture passed 152 integration checks across Impress, Draw and Calc. This includes the untouched legacy original, the independently edited copy and reopening the saved files.
+- Back in Windows PowerPoint, the COM add-in read 2 A and 4 A immediately after selecting each slide in the returned file. It changed the second resistor to 5 A and reopened the saved copy with 2 A and 5 A. The test also checked both saved models directly. Reproduce this with `tests/powerpoint-com/Invoke-IskReturnedCopy.ps1` and the PPTX returned by Impress.
 
 ## Phase 0 – Foundation (in progress)
 
@@ -51,8 +52,7 @@ pointer, semantic snapping (move, resize about the centre, rotate), two-point to
 points, anchoring, pie menu (8 entries, Insert/Type/Label/More) and floating bar with abstract icons, text editing,
 Slidemax-like ribbon (Structure, Tools, Annotate, Colour, Text, Layout, Elements, Extras), native formatting kept in the
 model, black and white, data exports, sidebar editor with live sync, installer package. Dark Office: bar, pie menu and pictograms
-rendered and checked in both themes (2026-11-21). Open: COM precedence over the web add-in (`EquivalentAddins`) not
-tested (needs the web add-in installed with the maintainer's certificate).
+rendered and checked in both themes (2026-11-21). COM precedence over the web add-in (`EquivalentAddins`) was verified in Windows PowerPoint on 2026-12-04.
 
 ## Phase 3 – LibreOffice extension
 
@@ -844,7 +844,6 @@ context places, values panel, calculator, code import, select connected, glow, i
   verify all three in PowerPoint with the maintainer. Map roads already form junctions where they cross.
 - COM polish 2026-11-21 (maintainer: "bring the COM add-in up to date"): the bar avoids covering other elements, up to
   three fitting parts right in the bar, inner corners do not dock, drives take their shaft along, belts and chains follow
-  their pulleys, pictograms for shapes, fills, routing, wall kinds and fluid line types. Open for COM: further exporters;
-  `EquivalentAddins` precedence test (needs the web add-in with the maintainer's certificate).
+  their pulleys, pictograms for shapes, fills, routing, wall kinds and fluid line types. Further COM exporters remain open.
 - Verify which Office.js metadata store survives copy/paste and reopen on Windows/Mac/web (ADR-0006).
 - Decide the PDF writer (vector) for engine-side export.

@@ -604,3 +604,8 @@ server in a subfolder over HTTPS (temporary self-signed certificate) and HTTP; t
 and English: address `https://localhost:<port>/isk-test`, generated manifest well-formed XML with this address and
 identical to `scripts/manifest.mjs`; over HTTP the page refuses the address and disables the button. Not yet verified:
 `.htaccess` on a real Apache and `web.config` on IIS, loading the add-in in PowerPoint from a webspace.
+### Opening drawings saved by another host
+
+PowerPoint for Windows exposes up to 255 characters of each custom string property through Office.js. Current InventaSketch versions split a model into properties of at most 255 characters. If an older model appears truncated, the add-in can read a local snapshot of the open presentation (up to 64 MiB) and check the saved property against the selected shape. The model must pass its integrity check and match the expected object or group before the editor uses it. If PowerPoint cannot supply an intact snapshot, open a copy in Impress with the current extension and save it as a PPTX to convert the properties.
+
+Two independent copies on the same slide can share an internal object ID. Edit or export each one individually. A combined operation reports the conflict before it changes the drawing. Copies on separate slides can be read and edited independently.

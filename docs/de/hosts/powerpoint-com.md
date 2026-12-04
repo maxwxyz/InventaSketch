@@ -16,7 +16,7 @@
 - Jede eingefügte Einheit ist eine Gruppe (oder Einzelform) namens `ISK:<typ>:<id>` mit den Tags `ISK_ID`, `ISK_TYPE`
   und `ISK_MODEL` (komprimiertes Modell, ADR-0006). Ein Rückgängig-Schritt pro Einfügen (`StartNewUndoEntry`).
 - Austausch mit LibreOffice (`OnSlide/DocumentMirror`): Vor dem Speichern wird das Modell jeder Einheit in die
-  benutzerdefinierten Dokumenteigenschaften `ISK_MODEL_<id>` gespiegelt (Teilstücke `_1`, `_2` … zu 60 000 Zeichen),
+  benutzerdefinierten Dokumenteigenschaften `ISK_MODEL_<id>` gespiegelt (Teilstücke mit bis zu 255 Zeichen, Suffixe `_1`, `_2` …),
   die gezeichneten Grenzen in `ISK_BOUNDS_<id>` (LibreOffice-Format, Punkt); Spiegel gelöschter Einheiten werden
   entfernt. Nach dem Öffnen erhalten Formen namens `ISK:<typ>:<id>` ohne Tags, aber mit gespiegeltem Modell (von
   LibreOffice gezeichnet) ihre Tags zurück und sind wieder Einheiten; der Gespeichert-Status bleibt erhalten. Am

@@ -14,7 +14,7 @@
 - Each inserted unit is a group (or single shape) named `ISK:<type>:<id>` with tags `ISK_ID`, `ISK_TYPE` and
   `ISK_MODEL` (compressed model payload, ADR-0006). One undo step per insertion (`StartNewUndoEntry`).
 - Exchange with LibreOffice (`OnSlide/DocumentMirror`): before saving, every unit's model is mirrored into the custom
-  document properties `ISK_MODEL_<id>` (chunks `_1`, `_2` … of 60 000 characters) and its drawn bounds into
+  document properties `ISK_MODEL_<id>` (chunks of up to 255 characters, with suffixes `_1`, `_2` …) and its drawn bounds into
   `ISK_BOUNDS_<id>` (LibreOffice format, points); mirrors of deleted units are removed. After opening, shapes named
   `ISK:<type>:<id>` without tags but with a mirrored model (drawn by LibreOffice) get their tags back and are units
   again; the presentation's saved state is kept. Verified 2026-11-20 in both directions with PowerPoint 16 and

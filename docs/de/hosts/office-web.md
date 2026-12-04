@@ -652,3 +652,8 @@ in Edge (headless) auf Deutsch und Englisch geladen: Adresse `https://localhost:
 wohlgeformtes XML mit dieser Adresse und identisch mit `scripts/manifest.mjs`; über HTTP lehnt die Seite die Adresse ab
 und sperrt den Knopf. Noch nicht geprüft: `.htaccess` auf einem echten Apache und `web.config` unter IIS, Laden des
 Add-ins in PowerPoint von einem Webspace.
+### Zeichnungen aus einem anderen Host öffnen
+
+PowerPoint für Windows stellt über Office.js pro Texteigenschaft höchstens 255 Zeichen bereit. Aktuelle InventaSketch-Versionen teilen ein Modell auf Eigenschaften mit jeweils höchstens 255 Zeichen auf. Ist ein älteres Modell abgeschnitten, kann das Add-in die geöffnete Präsentation lokal einlesen (bis 64 MiB) und die gespeicherte Eigenschaft mit der ausgewählten Form abgleichen. Vor dem Bearbeiten prüft es die Integrität des Modells sowie die Zuordnung zum Objekt oder zur Gruppe. Liefert PowerPoint keine vollständige Datei, lässt sich eine Kopie in Impress mit der aktuellen Erweiterung öffnen und als PPTX speichern. Dabei werden die Eigenschaften umgewandelt.
+
+Zwei unabhängige Kopien auf derselben Folie können dieselbe interne Objekt-ID haben. Jede lässt sich einzeln bearbeiten oder exportieren. Vor einer gemeinsamen Operation meldet das Add-in den Konflikt. Kopien auf unterschiedlichen Folien lassen sich unabhängig voneinander lesen und bearbeiten.
