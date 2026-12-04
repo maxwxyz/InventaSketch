@@ -66,6 +66,8 @@ Requirements: .NET 10 SDK (the build script installs it user-locally if missing)
 ./scripts/build.sh
 ```
 
+Pushes and pull requests run the macOS build on Apple silicon. If GitHub reports that an ARM runner could not be acquired, use **Actions → build → Run workflow** and choose `macos-26-intel` to run the same build and tests on an Intel Mac.
+
 ## Repository layout
 
 ```text

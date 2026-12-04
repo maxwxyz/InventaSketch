@@ -11,7 +11,10 @@ import { Resvg } from "@resvg/resvg-js";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const branding = join(root, "..", "..", "assets", "branding");
 const svg = readFileSync(join(branding, "logo.svg"), "utf8");
-const render = (size) => new Resvg(svg, { fitTo: { mode: "width", value: size } }).render().asPng();
+const render = (size) => new Resvg(svg, {
+  font: { loadSystemFonts: false }, // The logo consists entirely of vector shapes.
+  fitTo: { mode: "width", value: size },
+}).render().asPng();
 
 const out = join(root, "public", "assets");
 mkdirSync(out, { recursive: true });
