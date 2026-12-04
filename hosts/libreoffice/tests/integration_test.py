@@ -921,32 +921,67 @@ def walk(entries, depth=0):
             yield from walk(e[2], depth + 1)
 
 
-def glow_of(shape):
-    """The glow of a unit: the values of its first leaf that has a glow effect (all leaves glow alike)."""
-    leaves = []
+GLOW_EFFECTS = (
+    ("native glow", ("GlowEffectRadius", "GlowEffectColor", "GlowEffectTransparency"), (141, 0x2F7FE8, 55)),
+    ("blurred shadow", ("Shadow", "ShadowXDistance", "ShadowYDistance", "ShadowColor",
+                        "ShadowTransparence", "ShadowBlur"), (True, 0, 0, 0x2F7FE8, 55, 141)),
+)
 
-    def collect(s):
-        if s.getShapeType() == "com.sun.star.drawing.GroupShape":
-            for i in range(s.getCount()):
-                collect(s.getByIndex(i))
-        else:
-            leaves.append(s)
-    collect(shape)
-    values, shadows = [], 0
-    for leaf in leaves:
-        try:
-            values.append((leaf.GlowEffectRadius, leaf.GlowEffectColor, leaf.GlowEffectTransparency))
-            # Ellipses ignore the glow effect: they get a blurred shadow without offset in the same colour.
-            if leaf.Shadow and leaf.ShadowBlur == 141 and leaf.ShadowXDistance == 0 and leaf.ShadowColor == 0x2F7FE8:
-                shadows += 1
-        except Exception:
+
+def glow_leaves(shape):
+    if shape is None:
+        return
+    if shape.getShapeType() == "com.sun.star.drawing.GroupShape":
+        for i in range(shape.getCount()):
+            yield from glow_leaves(shape.getByIndex(i))
+    else:
+        yield shape
+
+
+def effect_values(leaf, properties):
+    info = leaf.getPropertySetInfo()
+    if all(info.hasPropertyByName(p) for p in properties):
+        return tuple(leaf.getPropertyValue(p) for p in properties)
+    return None
+
+
+def probe_glow(leaf):
+    """Which complete effect does this leaf accept? Test directly via UNO before selecting it."""
+    for label, properties, signature in GLOW_EFFECTS:
+        before = effect_values(leaf, properties)
+        if before is None:
             continue
-    glowing = [v for v in values if v[0]]
-    GLOW_COUNTS[:] = [len(glowing) + shadows, len(leaves), [l.getShapeType().rsplit(".", 1)[-1] for l in leaves][:8]]
-    return glowing[0] if glowing else (values[0] if values else None)
+        try:
+            for p, value in zip(properties, signature):
+                leaf.setPropertyValue(p, value)
+            if effect_values(leaf, properties) == signature:
+                return label
+        finally:
+            for p, value in zip(properties, before):
+                leaf.setPropertyValue(p, value)
+    return "unsupported"
 
 
-GLOW_COUNTS = []
+def glow_modes(leaves):
+    """Report any enabled effect, including one with incorrect styling or two applied at once."""
+    modes = []
+    for leaf in leaves:
+        active = []
+        for label, properties, signature in GLOW_EFFECTS:
+            values = effect_values(leaf, properties)
+            if values and values[0]:
+                active.append(label if values == signature else "%s %r" % (label, values))
+        modes.append(" + ".join(active) or "off")
+    return modes
+
+
+def wait_for_glow(leaves, expected):
+    for _ in range(20):
+        modes = glow_modes(leaves)
+        if modes == expected:
+            return modes
+        time.sleep(0.25)
+    return glow_modes(leaves)
 
 
 def concept_phase(office, out, logs):
@@ -1068,22 +1103,32 @@ def concept_phase(office, out, logs):
     office.run(doc, "importCode?path=" + code.replace("\\", "/").replace(" ", "%20"))
     found = new_units(page, known)
     title = undo.getCurrentUndoActionTitle() if undo.isUndoPossible() else ""
+    if found and undo.isUndoPossible():
+        undo.undo()
+    undone = set(units_of(page)) == known
+    if undone and undo.isRedoPossible():
+        undo.redo()
+    redone = set(units_of(page)) == known.union(found)
     check("concept.importCode", len(found) == 1 and list(found)[0].split(":")[1].startswith("chart.")
-          and "Code" in title, "%s; undo '%s'" % (", ".join(found), title))
+          and title.startswith("InventaSketch: ") and undone and redone,
+          "%s; undo '%s', removed %s, restored %s" % (", ".join(found), title, undone, redone))
     # 9. Selection glow: on while selected, the document not modified by it, off when deselected, never saved.
     select_shapes(office, doc, [])
     time.sleep(0.5)
-    doc.setModified(False)
     gear = units_of(page)[list(g1)[0]] if g1 else None
+    leaves = list(glow_leaves(gear))
+    off = ["off"] * len(leaves)
+    expected = [probe_glow(leaf) for leaf in leaves]
+    types = [leaf.getShapeType().rsplit(".", 1)[-1] for leaf in leaves]
+    check("concept.glow.capabilities", leaves and "unsupported" not in expected and glow_modes(leaves) == off,
+          "%s: %s" % (gear.getShapeType() if gear is not None else None, list(zip(types, expected))))
+    doc.setModified(False)
     select_shapes(office, doc, [gear] if gear is not None else [])
-    for _ in range(20):
-        if gear is not None and glow_of(gear) == (141, 0x2F7FE8, 55):
-            break
-        time.sleep(0.25)
-    check("concept.glow.on", gear is not None and glow_of(gear) == (141, 0x2F7FE8, 55) and not doc.isModified()
-          and GLOW_COUNTS and GLOW_COUNTS[0] == GLOW_COUNTS[1],
-          "%s, modified %s, %s glowing leaves of %s %s" % (glow_of(gear) if gear is not None else None,
-                                                           doc.isModified(), *(GLOW_COUNTS or [0, 0, []])))
+    modes = wait_for_glow(leaves, expected)
+    sel = controller.getSelection()
+    selected = [sel.getByIndex(i).Name for i in range(sel.getCount())] if hasattr(sel, "getCount") else []
+    check("concept.glow.on", gear is not None and selected == [gear.Name] and modes == expected and not doc.isModified(),
+          "%s, selected %s, modified %s" % (modes, selected, doc.isModified()))
     # A picture of the page while the gear glows (the export filter renders the shapes as they are), for review.
     office.run(doc, "insert?item=elec.resistor&x=150&y=130")
     select_shapes(office, doc, [gear] if gear is not None else [])
@@ -1093,15 +1138,19 @@ def concept_phase(office, out, logs):
     doc.storeToURL(uno.systemPathToFileUrl(saved), (pv("FilterName", "impress8"),))
     copy_doc = office.load(saved)
     copy_units = units_of(copy_doc.getDrawPages().getByIndex(0))
-    glowing = [n for n, s in copy_units.items() if (glow_of(s) or (0,))[0]]
-    check("concept.glow.notSaved", copy_units and not glowing, "glowing in the saved file: %s" % glowing)
+    glowing = {}
+    for name, shape in copy_units.items():
+        modes = glow_modes(glow_leaves(shape))
+        if any(mode != "off" for mode in modes):
+            glowing[name] = modes
+    check("concept.glow.notSaved", gear is not None and gear.Name in copy_units and not glowing,
+          "active effects in the saved file: %s" % glowing)
     office.close(copy_doc)
-    time.sleep(0.5)
-    check("concept.glow.backAfterSave", gear is not None and glow_of(gear) == (141, 0x2F7FE8, 55), str(glow_of(gear)))
+    modes = wait_for_glow(leaves, expected)
+    check("concept.glow.backAfterSave", leaves and modes == expected, str(modes))
     select_shapes(office, doc, [])
-    time.sleep(1.0)
-    check("concept.glow.off", gear is not None and glow_of(gear) == (0, 0, 0) and GLOW_COUNTS[0] == 0,
-          "%s, %s" % (glow_of(gear), GLOW_COUNTS))
+    modes = wait_for_glow(leaves, off)
+    check("concept.glow.off", leaves and modes == off, str(modes))
     export_png(office, doc, page, os.path.join(out, "concept.png"))
     office.close(doc)
 
