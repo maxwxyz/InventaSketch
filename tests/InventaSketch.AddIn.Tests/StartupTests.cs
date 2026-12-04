@@ -9,6 +9,7 @@ using Xunit;
 namespace InventaSketch.AddIn.Tests
 {
     /// <summary>Fast, robust start: Office must neither wait for the module library nor disable the add-in as slow.</summary>
+    [Collection("Ribbon cache")]
     public class StartupTests
     {
         [Fact]

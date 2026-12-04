@@ -10,6 +10,7 @@ using Xunit;
 namespace InventaSketch.AddIn.Tests
 {
     /// <summary>"Number all parts" of a slide without a selection ("More" menu): the slide model and how the result splits into units.</summary>
+    [Collection("Ribbon cache")]
     public class SlideNumberingTests
     {
         private static readonly Registry Reg = ModuleCatalog.CreateDefault();
