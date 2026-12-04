@@ -64,11 +64,8 @@ Seite auf Geräte im lokalen Netzwerk zugreifen darf: zulassen (gemeint ist `loc
 
 ## Auf eigenen Webspace legen (Windows, macOS, Linux, Browser)
 
-Hinweis: das Webspace-Paket ist geplant und wird noch nicht gebaut. Bis dahin geht derselbe Weg mit dem Ordner `App` dieses
-Pakets und `create-manifest` (unten, "Für die IT").
-
-Statt des Servers auf dem eigenen Rechner: einen Ordner einmal auf einen Webspace legen; danach bekommt jeder alles über die
-Webseite, ohne dass ein ZIP verschickt werden muss.
+Der Build erzeugt `dist/InventaSketch-Webspace-@VERSION@.zip` und daneben den entpackten Ordner. Lade den Ordner
+auf deinen Webspace, damit Nutzer das Manifest von deiner Einrichtungsseite herunterladen können.
 
 1. Den Ordner `InventaSketch-Webspace` (liegt beim Bau in `dist` neben diesem Paket) mit seinem ganzen Inhalt hochladen, unter einem
    nicht erratbaren Namen, z. B. `https://deine-domain.de/sm-7k2q9x/`. Dabei sind `.htaccess` (Apache) und `web.config` (IIS):

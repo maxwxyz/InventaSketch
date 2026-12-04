@@ -63,11 +63,8 @@ access devices on the local network: allow it (this means `localhost`).
 
 ## Put it on your own webspace (Windows, macOS, Linux, browser)
 
-Note: the webspace package is planned and not built yet. Until then, the same works with the folder `App` of this package
-and `create-manifest` (below, "For IT").
-
-Instead of the server on your own computer: put one folder on a webspace once; afterwards everyone gets everything from the
-web page without a ZIP being sent around.
+The build produces `dist/InventaSketch-Webspace-@VERSION@.zip` and the unpacked folder beside it. Publish the folder
+to let users download the manifest from your setup page.
 
 1. Upload the folder `InventaSketch-Webspace` (created by the build in `dist` next to this package) with all its contents, under
    a name that cannot be guessed, e.g. `https://your-domain.example/sm-7k2q9x/`. It includes `.htaccess` (Apache) and
