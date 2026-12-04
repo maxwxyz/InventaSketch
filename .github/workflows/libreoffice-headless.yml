@@ -45,10 +45,24 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libreoffice-impress libreoffice-draw libreoffice-calc libreoffice-script-provider-python python3-uno fonts-liberation
-      - name: Install the native LibreOffice application with its bundled Python
+      - name: Install the archived LibreOffice 26.2.7.2 application with its bundled Python
         if: runner.os == 'macOS'
+        shell: bash
         run: |
-          if [[ ! -d /Applications/LibreOffice.app ]]; then brew install --cask libreoffice; fi
+          archive=https://downloadarchive.documentfoundation.org/libreoffice/old/26.2.7.2/mac/aarch64
+          filename=LibreOffice_26.2.7.2_MacOS_aarch64.dmg
+          # TDF release, byte count and SHA-256: https://downloadarchive.documentfoundation.org/libreoffice/old/26.2.7.2/mac/aarch64/LibreOffice_26.2.7.2_MacOS_aarch64.dmg.mirrorlist
+          checksum=7bbacb5a6b9960e99a9632445c33cff03fe30f3128d5ce26193c12d3982772cc
+          image="$RUNNER_TEMP/$filename"
+          curl --fail --location --retry 3 --output "$image" "$archive/$filename"
+          printf '%s  %s\n' "$checksum" "$image" | shasum -a 256 --check
+          mount_dir="$(mktemp -d "$RUNNER_TEMP/libreoffice-mount.XXXXXX")"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "$image"
+          trap 'hdiutil detach "$mount_dir"' EXIT
+          if [[ -e /Applications/LibreOffice.app ]]; then
+            sudo mv /Applications/LibreOffice.app "$RUNNER_TEMP/previous-LibreOffice.app"
+          fi
+          sudo ditto "$mount_dir/LibreOffice.app" /Applications/LibreOffice.app
 
       - name: Verify the host and package the native extension
         shell: bash
