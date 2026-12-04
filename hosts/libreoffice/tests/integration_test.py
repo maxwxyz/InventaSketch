@@ -368,7 +368,31 @@ def powerpoint_phase(office, path, out):
     units = units_of(page)
     props = doc_props(doc)
     check("fromPowerPoint.units", len(units) > 0, ", ".join(sorted(units)))
-    mirrored = [n for n in units if props.get("ISK_MODEL_" + n.split(":")[2], "").startswith("isk1:")]
+    def key(name):
+        return "ISK_MODEL_" + name.rsplit(":", 1)[1].rsplit("@", 1)[-1]
+
+    def currents(model):
+        import base64
+        import gzip
+        pages = model.getDrawPages()
+        properties = doc_props(model)
+        result = []
+        for i in range(2):
+            resistor = unit_by_type(pages.getByIndex(i), "elec.resistor")
+            if resistor is None:
+                return []
+            base = key(resistor.Name)
+            payload = properties.get(base, "")
+            j = 1
+            while "%s_%d" % (base, j) in properties:
+                payload += properties["%s_%d" % (base, j)]
+                j += 1
+            data = json.loads(gzip.decompress(base64.b64decode(payload[5:])))
+            uid = resistor.Name.rsplit(":", 1)[1].split("@", 1)[0]
+            result.append(data["objects"][uid]["params"].get("current"))
+        return result
+
+    mirrored = [n for n in units if props.get(key(n), "").startswith("isk1:")]
     check("fromPowerPoint.docProperties", units and len(mirrored) == len(units), "%d of %d mirrored" % (len(mirrored), len(units)))
     gear = unit_by_type(page, "mech.gear.spur")
     if gear is not None:
@@ -382,10 +406,29 @@ def powerpoint_phase(office, path, out):
         check("fromPowerPoint.editAfterLoad", after is not None and after.Width < before.Width * 0.6,
               "spur gear axial -> side: %d x %d -> %s (1/100 mm)" % (before.Width, before.Height,
                                                                    "%d x %d" % (after.Width, after.Height) if after else "none"))
+    copied_resistors = os.path.basename(path).lower() == "copy-roundtrip.pptx"
+    if copied_resistors:
+        loaded = currents(doc)
+        check("fromPowerPoint.distinctOriginalAndCopy", loaded == ["2 A", "3 A"], str(loaded))
+        second = doc.getDrawPages().getByIndex(1)
+        controller = doc.getCurrentController()
+        controller.setCurrentPage(second)
+        controller.select(unit_by_type(second, "elec.resistor"))
+        office.run(doc, "setValue?key=I&text=4%20A")
+        edited_values = currents(doc)
+        check("fromPowerPoint.editOnlyCopy", edited_values == ["2 A", "4 A"], str(edited_values))
+        doc.getUndoManager().undo()
+        check("fromPowerPoint.undoOnlyCopy", currents(doc) == ["2 A", "3 A"])
+        doc.getUndoManager().redo()
     edited = os.path.join(out, "from-powerpoint-edited.pptx")
     doc.storeToURL(uno.systemPathToFileUrl(edited), (pv("FilterName", "Impress Office Open XML"),))
     check("fromPowerPoint.saved", os.path.isfile(edited), edited)
     office.close(doc)
+    if copied_resistors:
+        reopened = office.load(edited)
+        saved = currents(reopened)
+        check("fromPowerPoint.reopenedDistinctValues", saved == ["2 A", "4 A"], str(saved))
+        office.close(reopened)
 
 
 def select_shapes(office, doc, shapes):
@@ -1236,7 +1279,25 @@ def drawing_phase(office, out, logs):
           and last_undo(doc) in ("InventaSketch: Calculation sheet", "InventaSketch: Rechenblatt"),
           "%s; undo '%s'" % (", ".join(table), last_undo(doc)))
     export_png(office, doc, page, os.path.join(out, "drawing.png"))
-    # 6. Saved and reloaded (.odp and .pptx): the muted check and the preferred units stay.
+    # A document-wide threshold can be set before a check fires. Undo, redo and reset restore its exact state.
+    office.run(doc, "setCheckThreshold?key=elec.cable.drop&upper=4.5")
+    key = "ISK_CHECK_LIMITS"
+    check("drawing.threshold.apply", json.loads(doc_props(doc).get(key, "{}")).get("elec.cable.drop") == {"max": 4.5})
+    manager = doc.getUndoManager()
+    manager.undo()
+    check("drawing.threshold.undo", key not in doc_props(doc))
+    manager.redo()
+    check("drawing.threshold.redo", "4.5" in doc_props(doc).get(key, ""))
+    properties = doc.getDocumentProperties().getUserDefinedProperties()
+    previous = doc_props(doc)[key]
+    properties.setPropertyValue(key, previous[:8])
+    properties.addProperty(key + "_1", 128, previous[8:16])
+    properties.addProperty(key + "_2", 128, previous[16:])
+    office.run(doc, "setCheckThreshold?key=elec.cable.drop")
+    check("drawing.threshold.reset", json.loads(doc_props(doc).get(key, "null")) == {})
+    check("drawing.threshold.resetRemovesOldChunks", not any(k.startswith(key + "_") for k in doc_props(doc)))
+    manager.undo()
+    # 6. Saved and reloaded (.odp and .pptx): the threshold, muted check and preferred units stay.
     for ext, flt in (("odp", "impress8"), ("pptx", "Impress Office Open XML")):
         saved = os.path.join(out, "drawing." + ext)
         doc.storeToURL(uno.systemPathToFileUrl(saved), (pv("FilterName", flt),))
@@ -1248,6 +1309,7 @@ def drawing_phase(office, out, logs):
         office.run(again, "loadValues")
         vline = (log_lines(logs, "values (") or [""])[-1]
         check("drawing.settings.reload." + ext, props.get("ISK_MUTED") == "elec.r.power"
+              and json.loads(props.get("ISK_CHECK_LIMITS", "{}")).get("elec.cable.drop") == {"max": 4.5}
               and "power=kW" in props.get("ISK_UNITS", "") and "checks: -" in vline and " kW" in vline,
               "%s; %s" % ({k: v for k, v in props.items() if k in ("ISK_MUTED", "ISK_UNITS")}, vline[-120:]))
         office.close(again)
@@ -1280,12 +1342,14 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--from-powerpoint", help="a .pptx saved by the PowerPoint COM add-in (exchange check)")
-    ap.add_argument("--only", choices=["share", "concept", "drawing"],
+    ap.add_argument("--only", choices=["share", "concept", "drawing", "powerpoint"],
                     help="run only this phase (drawing: colour by medium, legend, names across slides, muted checks, "
                          "preferred units, calculation sheet; share: clean slides, export, chart from picture; "
                          "concept: choices, "
                          "the eight places, values, calculator, code import, select connected, insert here, glow)")
     args = ap.parse_args()
+    if args.only == "powerpoint" and not args.from_powerpoint:
+        ap.error("--only powerpoint requires --from-powerpoint")
     soffice = find_soffice(args.soffice)
     work = tempfile.mkdtemp(prefix="isk-lo-")
     out = os.path.abspath(args.out) if args.out else work
@@ -1318,7 +1382,7 @@ def main():
             reload_phase(office, odp, names, "odp", expect_attributes=True)
             reload_phase(office, pptx, names, "pptx", expect_attributes=False)
             draw_calc_phase(office, out)
-        if args.from_powerpoint and args.only is None:
+        if args.from_powerpoint and args.only in (None, "powerpoint"):
             powerpoint_phase(office, os.path.abspath(args.from_powerpoint), out)
     except Exception:
         check("exception", False, traceback.format_exc())

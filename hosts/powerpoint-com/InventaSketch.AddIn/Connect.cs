@@ -2277,6 +2277,8 @@ namespace InventaSketch.AddIn
         internal string ValuesOf(string shapeName) => _onSlide?.ValuesOf(shapeName) ?? "";
         internal string ChecksOf(string shapeName) => _onSlide?.ChecksOf(shapeName) ?? "";
         internal bool MuteCheckOf(string checkId, bool mute) => _onSlide?.MuteCheckOf(checkId, mute) ?? false;
+        internal bool SetCheckThresholdOf(string key, string lower, string upper) => _onSlide?.SetCheckThresholdOf(key, lower, upper) ?? false;
+        internal string ValueSourcesOf(string shapeName) => _onSlide?.ValueSourcesOf(shapeName) ?? "";
         internal bool SetUnitPreferenceOf(string kind, string? unit) => _onSlide?.SetUnitPreferenceOf(kind, unit) ?? false;
         internal string SetValueOf(string shapeName, string key, string text) => _onSlide?.SetValueOf(shapeName, key, text) ?? "no on-slide controller";
         internal bool ClearValueOf(string shapeName, string key) => _onSlide?.ClearValueOf(shapeName, key) ?? false;

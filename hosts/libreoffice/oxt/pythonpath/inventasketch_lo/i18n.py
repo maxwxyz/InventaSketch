@@ -2,6 +2,14 @@
 otherwise English). Library names come from the engine catalog in the same language."""
 
 TEXTS = {
+    "checkLimits": ("Check limits", "Prüfgrenzen"),
+    "limitMin": ("Minimum", "Minimum"),
+    "limitMax": ("Maximum", "Maximum"),
+    "limitApply": ("Apply", "Übernehmen"),
+    "limitReset": ("Restore defaults", "Vorgaben wiederherstellen"),
+    "limitInvalid": ("Enter a valid number.", "Bitte eine gültige Zahl eingeben."),
+    "sourcesTitle": ("Formulas and sources", "Formeln und Quellen"),
+    "noCitation": ("No bibliographic reference recorded.", "Keine Literaturangabe hinterlegt."),
     "title": ("InventaSketch", "InventaSketch"),
     "search": ("Search", "Suchen"),
     "category": ("Category", "Kategorie"),

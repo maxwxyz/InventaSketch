@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using InventaSketch.Core;
 using PowerPoint = Microsoft.Office.Interop.PowerPoint;
 
@@ -96,7 +97,7 @@ namespace InventaSketch.AddIn.OnSlide
     /// </summary>
     internal static class ValueDocSettings
     {
-        public const string MutedTag = "ISK_MUTED", UnitsTag = "ISK_UNITS";
+        public const string MutedTag = "ISK_MUTED", UnitsTag = "ISK_UNITS", LimitsTag = "ISK_CHECK_LIMITS";
 
         /// <summary>The preferred units offered in the ribbon (quantity kind id, unit symbols; the first is the default).</summary>
         public static readonly (string Kind, string[] Units)[] Offered =
@@ -128,8 +129,31 @@ namespace InventaSketch.AddIn.OnSlide
                 var kv = pair.Split(new[] { '=' }, 2);
                 if (kv.Length == 2) result = result.WithUnitPreference(kv[0].Trim(), kv[1].Trim());
             }
-            return result;
+            var limits = ExplicitThresholdText(p);
+            return limits.Length == 0 ? result : ReadThresholds(limits, result);
         }
+
+        internal static string ExplicitThresholdText(PowerPoint.Presentation? p)
+        {
+            if (p is null) return "";
+            return DocumentMirror.ReadSetting(p, LimitsTag) ?? Get(p, LimitsTag);
+        }
+
+        internal static DocumentSettings ReadThresholds(string json, DocumentSettings settings)
+        {
+            try
+            {
+                var thresholds = JsonSerializer.Deserialize<Dictionary<string, CheckRange>>(json, DocumentJson.Options);
+                return settings with { CheckThresholds = thresholds };
+            }
+            catch (JsonException ex) { Log.Error("Read check limits", ex); return settings; }
+        }
+
+        internal static string ThresholdText(DocumentSettings settings)
+            => JsonSerializer.Serialize(settings.CheckThresholds ?? new Dictionary<string, CheckRange>(), DocumentJson.Options);
+
+        internal static void SetThresholds(PowerPoint.Presentation p, DocumentSettings settings)
+            => DocumentMirror.WriteSetting(p, LimitsTag, ThresholdText(settings));
 
         /// <summary>Mutes or unmutes check <paramref name="id"/> in the presentation.</summary>
         public static void Mute(PowerPoint.Presentation p, string id, bool mute)

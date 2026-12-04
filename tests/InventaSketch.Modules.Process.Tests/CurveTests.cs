@@ -78,8 +78,65 @@ namespace InventaSketch.Modules.Process.Tests
             var set = Set(r, Doc(Pump(r)));
             Assert.Equal(70, set.Point("op")!.X, 9);
             Assert.Equal(40 * 0.51, set.Point("op")!.Y, 9);
-            Assert.Equal(3, r.Type("process.pump.centrifugal")!.Parameters.Count(x => x.Key.StartsWith("curve", StringComparison.Ordinal)));
+            Assert.Null(set.Curve("pumpAtSpeed"));
+            Assert.Contains(r.Type("process.pump.centrifugal")!.Parameters, x => x.Key == "curveReferenceSpeed");
             Assert.Empty(Characteristics.SetsOf(r, r.Create(r.Item("process.valve.manual")!, Vec2.Zero), new RenderContext(Doc())));
+        }
+
+        [Fact]
+        public void DoublingShaftSpeedScalesThePumpCurveAndIntersectsTheSameSystem()
+        {
+            var r = Fx.Reg();
+            var pump = Pump(r).WithParam("curveH0", "40 m").WithParam("curveQmax", "100 m³/h")
+                .WithParam("curveHstat", "10 m").WithParam("flowRate", "70 m³/h")
+                .WithParam("curveReferenceSpeed", "1500 rpm").WithParam("speed", "3000 rpm");
+            var set = Set(r, Doc(pump));
+            var reference = set.Curve("pump")!.Points;
+            var faster = set.Curve("pumpAtSpeed")!.Points;
+            Assert.Equal(reference.Count, faster.Count);
+            for (var i = 0; i < reference.Count; i++)
+            {
+                Assert.Equal(2 * reference[i].X, faster[i].X, 8);
+                Assert.Equal(4 * reference[i].Y, faster[i].Y, 8);
+            }
+            const double k = (20.4 - 10) / (70 * 70);
+            var op = set.Point("opAtSpeed")!;
+            Assert.Equal(Math.Sqrt((160 - 10) / (40.0 / 10000 + k)), op.X, 8);
+            Assert.Equal(10 + k * op.X * op.X, op.Y, 8);
+            Assert.Equal(160 * (1 - op.X * op.X / 40000), op.Y, 8);
+            Assert.False(op.Draggable);
+            Assert.True(set.Curve("system")!.Points.Last().X >= op.X - 1e-8);
+            Assert.True(set.Point("op")!.Draggable);
+        }
+
+        [Fact]
+        public void HalfSpeedCannotOvercomeStaticHeadAndPowerIsQuotedOnlyAtHomologousFlow()
+        {
+            var r = Fx.Reg();
+            var pump = Pump(r).WithParam("curveReferenceSpeed", "1500 rpm").WithParam("curveComparisonSpeed", "750 rpm")
+                .WithParam("curveQmax", "100 m³/h").WithParam("curveH0", "40 m").WithParam("curveHstat", "11 m");
+            var set = Set(r, Doc(pump));
+            Assert.Equal(10, set.Curve("pumpAtSpeed")!.Points[0].Y, 9);
+            Assert.Null(set.Point("opAtSpeed"));
+            Assert.DoesNotContain(set.Notes, note => note.En.Contains("power", StringComparison.OrdinalIgnoreCase));
+            set = Set(r, Doc(pump.WithParam("power", "8 kW")));
+            var expected = ValueFormat.Format(1000, Characteristics.UnitOf(Quantities.Power, "kW"), Lang.En);
+            Assert.Contains(set.Notes, note => note.En.Contains("35 m³/h") && note.En.Contains(expected));
+        }
+
+        [Theory]
+        [InlineData("1500 rpm", "1500 rpm")]
+        [InlineData("0 rpm", "1500 rpm")]
+        [InlineData("1500 rpm", "0 rpm")]
+        [InlineData("1500 rpm", "oops")]
+        public void DuplicateOrInvalidSpeedsDoNotGenerateANumericComparison(string reference, string target)
+        {
+            var r = Fx.Reg();
+            var pump = Pump(r).WithParam("curveReferenceSpeed", reference).WithParam("curveComparisonSpeed", target);
+            var set = Set(r, Doc(pump));
+            Assert.Null(set.Curve("pumpAtSpeed"));
+            Assert.Null(set.Point("opAtSpeed"));
+            Assert.Equal(70, set.Point("op")!.X, 8);
         }
 
         [Fact]

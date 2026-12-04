@@ -11,6 +11,8 @@ export interface HostCapabilities {
   shapes: boolean;
   /** PowerPointApi 1.5: getSelectedShapes/Slides, setSelectedShapes. */
   selection: boolean;
+  /** PowerPointApi 1.7: presentation.properties.customProperties (shared COM/LibreOffice mirror). */
+  customProperties?: boolean;
   /** PowerPointApi 1.8: addGroup, z-order. */
   groups: boolean;
   /** PowerPointApi 1.10: shape.rotation. */
@@ -31,6 +33,7 @@ export function detectCapabilities(req: Requirements | undefined): HostCapabilit
     tags: pp("1.3"),
     shapes: pp("1.4"),
     selection: pp("1.5"),
+    customProperties: pp("1.7"),
     groups: pp("1.8"),
     rotation: pp("1.10"),
     svg: safe(() => req.isSetSupported("ImageCoercion", "1.2")),

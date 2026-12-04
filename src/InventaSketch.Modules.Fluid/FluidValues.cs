@@ -769,30 +769,33 @@ namespace InventaSketch.Modules.Fluid
                  && f > p * a * (c["etaHm"] ?? 1) * (1 + Rel))
         { Source = "S26" };
 
-        /// <summary>Velocity ranges per line function (textbook values [S26]): suction, return, pressure line.</summary>
-        internal static (double Min, double Max, I18nText Kind) VelocityRange(SketchObject line, SketchDocument doc)
+        private static readonly CheckLimitSpec SuctionSpeed = new("fluid.velocity.suction", T("Suction line velocity", "Strömungsgeschwindigkeit in der Saugleitung"), "m/s", 0.5, 1.5);
+        private static readonly CheckLimitSpec ReturnSpeed = new("fluid.velocity.return", T("Return line velocity", "Strömungsgeschwindigkeit in der Rücklaufleitung"), "m/s", 2, 4);
+        private static readonly CheckLimitSpec PressureSpeed = new("fluid.velocity.pressure", T("Pressure line velocity", "Strömungsgeschwindigkeit in der Druckleitung"), "m/s", 3, 6);
+
+        /// <summary>Velocity range of the line function, determined from its kind and attached ports.</summary>
+        private static CheckLimitSpec VelocityRange(SketchObject line, SketchDocument doc)
         {
             var ends = (line.Attach ?? Array.Empty<Attachment?>()).Where(a => a is not null).Select(a => (Obj: doc.Get(a!.ObjectId), Port: a.AnchorId ?? "")).ToList();
             if (ends.Any(e => e.Obj?.Type == "fluid.pump" && e.Port == "S"))
-                return (0.5, 1.5, T("suction line", "Saugleitung"));
+                return SuctionSpeed;
             if (line.Str("kind", "working") == "drain" || ends.Any(e => e.Obj?.Type == "fluid.tank" || e.Port is "T" or "R"))
-                return (2, 4, T("return line", "Rücklaufleitung"));
-            return (3, 6, T("pressure line", "Druckleitung"));
+                return ReturnSpeed;
+            return PressureSpeed;
         }
 
         /// <summary>fluid.velocity: the flow velocity is outside the textbook range of the line's function [S26].</summary>
         private static ValueCheck LineSpeed() => new(
             "fluid.velocity", CheckSeverity.Hint,
-            T("The flow velocity is outside the usual range for this line (suction 0.5–1.5 m/s, pressure 3–6 m/s, return 2–4 m/s). Check the inner diameter.",
-              "Die Strömungsgeschwindigkeit liegt außerhalb des üblichen Bereichs dieser Leitung (Saugleitung 0,5–1,5 m/s, Druckleitung 3–6 m/s, Rücklauf 2–4 m/s). Innendurchmesser prüfen."),
-            "v outside [v_min, v_max] of the line function",
+            T("The flow velocity is outside the configured range for this line function. Check the inner diameter.",
+              "Die Strömungsgeschwindigkeit liegt außerhalb des für diese Leitungsfunktion eingestellten Bereichs. Innendurchmesser prüfen."),
+            "v_min ≤ v ≤ v_max",
             c =>
             {
                 if (c["v"] is not double v || c.Table.Get(c.Object.Id, "v") is not { Provenance: not Provenance.Default }) return false;
-                var (min, max, _) = VelocityRange(c.Object, c.Context.Doc);
-                return v < min * (1 - Rel) || v > max * (1 + Rel);
+                return VelocityRange(c.Object, c.Context.Doc).Effective(c.Context.Doc.Settings).Outside(v, Rel);
             })
-        { Source = "S26" };
+        { Source = "S26", Limits = new[] { SuctionSpeed, PressureSpeed, ReturnSpeed } };
 
         /// <summary>fluid.pressure.relief: a pump with values but no relief valve in its pressure net [S25].</summary>
         private static ValueCheck ReliefMissing() => new(

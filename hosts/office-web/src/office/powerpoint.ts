@@ -7,13 +7,15 @@
 //    tags are the OOXML p:custDataLst store that the COM add-in reads via Shape.Tags;
 //  - presentation tag ISK_M_<unitId> mirrors the model (PowerPointApi 1.3), used when shape tags are missing.
 
-import type { PlanOp, PlanUnit } from "../engine/types";
+import type { CheckThresholds, PlanOp, PlanUnit } from "../engine/types";
 import type { HostCapabilities } from "./capabilities";
+import { DocumentMirror, LIMITS_KEY, parseThresholds, tagBounds, type HostBounds } from "./document-mirror";
 
 export const TAG_ID = "ISK_ID";
 export const TAG_TYPE = "ISK_TYPE";
 export const TAG_MODEL = "ISK_MODEL";
 export const TAG_BOUNDS = "ISK_BOUNDS";
+const TAG_ROTATION = "ISK_ROTATION";
 export const TAG_MIRROR = "ISK_M_";
 /** Conservative chunk size for tag values (no documented limit; COM and Office.js share the store). */
 export const TAG_CHUNK = 30000;
@@ -26,6 +28,7 @@ export interface UnitOnSlide {
   unitId: string;
   type: string;
   payload?: string;
+  checkThresholds?: CheckThresholds;
   /** Bounds stored when the unit was drawn. */
   stored?: BoxPt & { rotation?: number };
   /** Current bounds on the slide. */
@@ -50,15 +53,20 @@ export function joinTag(key: string, tags: Map<string, string>): string | undefi
   const first = tags.get(key);
   if (first === undefined) return undefined;
   const n = Number(tags.get(`${key}_N`) ?? "1");
+  if (!Number.isSafeInteger(n) || n < 1 || n > tags.size) return undefined;
   let s = first;
-  for (let i = 2; i <= n; i++) s += tags.get(`${key}_${i}`) ?? "";
+  for (let i = 2; i <= n; i++) {
+    const part = tags.get(`${key}_${i}`);
+    if (part === undefined) return undefined;
+    s += part;
+  }
   return s;
 }
 
 /** Unit id from a shape name "ISK:<type>:<id>" or "ISK:<type>:<id>#n". */
-export function parseName(name: string | undefined): { type: string; unitId: string } | undefined {
-  const m = /^ISK:([^:]+):([^#]+)(#\d+)?$/.exec(name ?? "");
-  return m ? { type: m[1], unitId: m[2] } : undefined;
+export function parseName(name: string | undefined): { type: string; unitId: string; mirrorId?: string } | undefined {
+  const m = /^ISK:([^:]+):([^#@]+)(?:@(m[0-9a-f]{32}))?(?:#\d+)?$/.exec(name ?? "");
+  return m ? { type: m[1], unitId: m[2], ...(m[3] ? { mirrorId: m[3] } : {}) } : undefined;
 }
 
 /** Office box for a line from (x1,y1) to (x2,y2): addLine draws top-left→bottom-right, LineInverse the other diagonal. */
@@ -171,21 +179,124 @@ function targetSlide(context: PowerPoint.RequestContext, caps: HostCapabilities,
   return caps.selection ? context.presentation.getSelectedSlides().getItemAt(0) : context.presentation.slides.getItemAt(0);
 }
 
-/** Deletes all shapes of the given units on the slide (by name). */
-async function deleteUnits(context: PowerPoint.RequestContext, slide: PowerPoint.Slide, unitIds: Set<string>): Promise<number> {
-  const shapes = slide.shapes;
-  shapes.load("items/name,items/id");
+const copyId = () => "m" + crypto.randomUUID().replace(/-/g, "");
+const unitName = (type: string, id: string, key: string) => "ISK:" + type + ":" + id + (id === key ? "" : "@" + key);
+
+/** Clicking a primitive in a native group identifies its enclosing drawing and its own reference bounds. */
+async function selectedOwners(context: PowerPoint.RequestContext, caps: HostCapabilities): Promise<PowerPoint.Shape[]> {
+  if (!caps.selection) return [];
+  const fields = ["name", "id", "left", "top", "width", "height"];
+  if (caps.rotation) fields.push("rotation");
+  if (caps.groups) fields.push("level");
+  const sel = context.presentation.getSelectedShapes();
+  sel.load(fields.map(f => "items/" + f).join(","));
   await context.sync();
-  let n = 0;
-  for (const s of shapes.items) {
-    const parsed = parseName(s.name);
-    if (parsed && unitIds.has(parsed.unitId)) {
-      s.delete();
-      n++;
+  const owners: PowerPoint.Shape[] = [];
+  for (const shape of sel.items) {
+    let candidate = shape, owner = shape;
+    while (caps.groups && candidate.level > 0 && (!parseName(candidate.name) || /#\d+$/.test(candidate.name))) {
+      candidate = candidate.parentGroup;
+      candidate.load(fields.join(","));
+      await context.sync();
+      if (parseName(candidate.name) && !/#\d+$/.test(candidate.name)) owner = candidate;
+    }
+    owners.push(owner);
+  }
+  return owners;
+}
+
+/** Independent copies keep their engine object IDs; the shape name carries a persistent key for their document mirror. */
+async function replaceUnits(context: PowerPoint.RequestContext, slide: PowerPoint.Slide, ids: Set<string>, caps: HostCapabilities, mirror?: DocumentMirror) {
+  const slides = context.presentation.slides;
+  slide.load("id");
+  slides.load("items/id");
+  await context.sync();
+  for (const s of slides.items) s.shapes.load("items/name,items/id");
+  await context.sync();
+  const drawings = slides.items.flatMap(s => s.shapes.items.flatMap(shape => {
+    const p = parseName(shape.name);
+    return p && ids.has(p.unitId) ? [{ shape, slideId: s.id, type: p.type, id: p.unitId, key: p.mirrorId ?? p.unitId, member: /#\d+$/.exec(shape.name)?.[0] }] : [];
+  }));
+  const roots = drawings.filter(d => !d.member);
+  const target = roots.filter(d => d.slideId === slide.id);
+  const selectedKeys = new Map<string, string>();
+  let selection: Set<string> | undefined;
+  const reselect = new Set<string>();
+  const removals: typeof drawings = [];
+  for (const id of ids) {
+    const matching = target.filter(d => d.id === id);
+    let root = matching[0];
+    if (matching.length > 1) {
+      const selected = await selectedOwners(context, caps);
+      const selectedSlides = caps.selection ? context.presentation.getSelectedSlides() : undefined;
+      selectedSlides?.load("items/id");
+      await context.sync();
+      const sameSlide = selectedSlides?.items[0]?.id === slide.id;
+      const exact = matching.filter(r => sameSlide && selected.some(s => s.id === r.shape.id));
+      const picked = exact.length ? exact : matching.filter(r => sameSlide && selected.some(s =>
+        parseName(s.name)?.mirrorId === r.key && parseName(s.name)?.unitId === id));
+      const loose = drawings.some(d => d.slideId === slide.id && d.id === id && d.member &&
+        matching.filter(r => r.key === d.key).length > 1);
+      if (picked.length !== 1 || loose) {
+        const german = Office.context.displayLanguage?.toLowerCase().startsWith("de");
+        throw new Error(german ? "Zwei Zeichnungen teilen eine Modell-ID. Wählen Sie die einzelne Zeichnung auf der Folie aus."
+          : "Two drawings share a model ID. Select the individual drawing on the slide.");
+      }
+      root = picked[0];
+      selection ??= new Set(selected.map(s => s.id));
+      reselect.add(id);
+    }
+    if (root) removals.push(root);
+  }
+
+  const shared = new Map<string, { payload?: string; bounds?: HostBounds }>();
+  for (const root of roots) {
+    const oldKey = root.key;
+    const peers = roots.filter(other => other.key === oldKey);
+    if (peers.length < 2 && !shared.has(oldKey)) continue;
+    // Seed each physical mirror from the model on its own shape, before replacing the target drawing.
+    const local = caps.tags ? await readTags(context, root.shape.tags) : new Map<string, string>();
+    const old = shared.get(oldKey);
+    const baseline = old ?? { payload: mirror?.model(oldKey), bounds: mirror?.bounds(oldKey) };
+    const payload = joinTag(TAG_MODEL, local) ?? baseline.payload;
+    let stored = referenceBounds(local, baseline.bounds);
+    if (payload && !stored) {
+      root.shape.load(caps.rotation ? "left,top,width,height,rotation" : "left,top,width,height");
+      await context.sync();
+      const sh = root.shape;
+      stored = { left: sh.left, top: sh.top, width: sh.width, height: sh.height, rotation: caps.rotation ? sh.rotation : undefined };
+    }
+    if (!old) shared.set(oldKey, baseline);
+    else {
+      root.key = copyId();
+      root.shape.name = unitName(root.type, root.id, root.key);
+      for (const m of drawings.filter(d => d.member && d.slideId === root.slideId && d.key === oldKey)) {
+        if (peers.some(p => p !== root && p.slideId === root.slideId)) continue;
+        m.key = root.key;
+        m.shape.name = root.shape.name + m.member;
+      }
+    }
+    if (payload && stored) mirror?.write(root.key, payload, stored);
+    if (payload && caps.tags) mirrorTag(context.presentation.tags, root.key, payload);
+  }
+  const removed: string[] = [];
+  for (const id of ids) {
+    const root = removals.find(d => d.id === id);
+    const parts = drawings.filter(d => d.member && d.slideId === slide.id && d.id === id);
+    // Without native grouping PowerPoint can delete just the first primitive, leaving the other pieces on the slide.
+    const orphanKey = !root && parts.length && parts.every(p => p.key === parts[0].key) ? parts[0].key : undefined;
+    const previous = root?.key ?? orphanKey;
+    selectedKeys.set(id, root?.key ?? (roots.some(d => d.key === (orphanKey ?? id)) ? copyId() : orphanKey ?? id));
+    const old = parts.filter(p => p.key === previous);
+    if (root) old.push(root);
+    for (const d of old) {
+      if (selection?.delete(d.shape.id)) reselect.add(id);
+      removed.push(d.key);
+      d.shape.delete();
     }
   }
-  if (n) await context.sync();
-  return n;
+  if (roots.length || removed.length) await context.sync();
+  return { keys: selectedKeys, removed, selection, reselect };
 }
 
 function tagAll(shape: PowerPoint.Shape, unit: PlanUnit): void {
@@ -194,39 +305,59 @@ function tagAll(shape: PowerPoint.Shape, unit: PlanUnit): void {
   for (const [k, v] of chunkTag(TAG_MODEL, unit.payload)) shape.tags.add(k, v);
 }
 
-async function storeBounds(context: PowerPoint.RequestContext, shape: PowerPoint.Shape, caps: HostCapabilities): Promise<void> {
+function mirrorTag(tags: PowerPoint.TagCollection, id: string, payload: string): void {
+  const key = TAG_MIRROR + id;
+  const chunks = chunkTag(key, payload);
+  for (const [k, v] of chunks) tags.add(k, v);
+  // A presentation tag survives shape replacement. Ignore old chunks if the new model fits in one.
+  if (chunks.length === 1) tags.add(key + "_N", "1");
+}
+
+async function storeBounds(context: PowerPoint.RequestContext, shape: PowerPoint.Shape, caps: HostCapabilities, unit: PlanUnit, key: string, mirror?: DocumentMirror): Promise<void> {
   shape.load(caps.rotation ? "left,top,width,height,rotation" : "left,top,width,height");
   await context.sync();
   const b: BoxPt & { rotation?: number } = { left: shape.left, top: shape.top, width: shape.width, height: shape.height };
   if (caps.rotation) b.rotation = shape.rotation;
-  shape.tags.add(TAG_BOUNDS, JSON.stringify(b));
+  if (caps.tags) {
+    shape.tags.add(TAG_BOUNDS, [b.left, b.top, b.width, b.height].join(";"));
+    if (caps.rotation) shape.tags.add(TAG_ROTATION, String(b.rotation));
+  }
+  mirror?.write(key, unit.payload, b);
 }
 
 /** Draws native units on the current slide or `slideId` (replacing earlier shapes of the same units). */
 export async function writeNativeUnits(units: PlanUnit[], caps: HostCapabilities, slideId?: string): Promise<void> {
   await PowerPoint.run(async (context) => {
     const slide = targetSlide(context, caps, slideId);
-    await deleteUnits(context, slide, new Set(units.map((u) => u.id)));
+    const mirror = await DocumentMirror.load(context, caps.customProperties);
+    const owners = await replaceUnits(context, slide, new Set(units.map((u) => u.id)), caps, mirror);
     for (const unit of units) {
+      const key = owners.keys.get(unit.id)!;
+      const name = unitName(unit.type, unit.id, key);
       const created: PowerPoint.Shape[] = [];
       for (const op of unit.ops) drawOp(slide.shapes, op, caps, created);
       if (created.length === 0) continue;
       let main: PowerPoint.Shape;
       if (caps.groups && created.length > 1) {
-        created.forEach((s, i) => (s.name = `${unit.name}#${i + 1}`));
+        created.forEach((s, i) => (s.name = `${name}#${i + 1}`));
         main = slide.shapes.addGroup(created);
       } else {
-        created.forEach((s, i) => (s.name = i === 0 ? unit.name : `${unit.name}#${i + 1}`));
+        created.forEach((s, i) => (s.name = i === 0 ? name : `${name}#${i + 1}`));
         main = created[0];
         // Without groups every part carries the id so the unit can still be found and replaced.
-        created.slice(1).forEach((s) => s.tags.add(TAG_ID, unit.id));
+        if (caps.tags) created.slice(1).forEach((s) => s.tags.add(TAG_ID, unit.id));
       }
-      main.name = unit.name;
-      tagAll(main, unit);
-      if (caps.tags) for (const [k, v] of chunkTag(TAG_MIRROR + unit.id, unit.payload)) context.presentation.tags.add(k, v);
+      main.name = name;
+      if (caps.tags) {
+        tagAll(main, unit);
+        mirrorTag(context.presentation.tags, key, unit.payload);
+      }
+      if (owners.reselect.has(unit.id)) main.load("id");
       await context.sync();
-      await storeBounds(context, main, caps);
+      if (owners.reselect.has(unit.id)) owners.selection?.add(main.id);
+      await storeBounds(context, main, caps, unit, key, mirror);
     }
+    if (owners.selection) slide.setSelectedShapes([...owners.selection]);
     await context.sync();
   });
 }
@@ -235,10 +366,13 @@ export async function writeNativeUnits(units: PlanUnit[], caps: HostCapabilities
 export async function writeSvgUnit(unit: PlanUnit, caps: HostCapabilities): Promise<void> {
   const op = unit.ops.find((o) => o.op === "svg");
   if (!op?.svg) return;
+  let key = unit.id;
   if (caps.shapes || caps.selection) {
     await PowerPoint.run(async (context) => {
       const slide = targetSlide(context, caps);
-      await deleteUnits(context, slide, new Set([unit.id]));
+      const mirror = await DocumentMirror.load(context, caps.customProperties);
+      const owners = await replaceUnits(context, slide, new Set([unit.id]), caps, mirror);
+      key = owners.keys.get(unit.id)!;
       // Inserting while a shape is selected could replace or nest into it: clear the shape selection first.
       if (caps.selection) slide.setSelectedShapes([]);
       await context.sync();
@@ -258,13 +392,14 @@ export async function writeSvgUnit(unit: PlanUnit, caps: HostCapabilities): Prom
     await context.sync();
     const pic = sel.items[0];
     if (!pic) return;
-    pic.name = unit.name;
+    const mirror = await DocumentMirror.load(context, caps.customProperties);
+    pic.name = unitName(unit.type, unit.id, key);
     if (caps.tags) {
       tagAll(pic, unit);
-      for (const [k, v] of chunkTag(TAG_MIRROR + unit.id, unit.payload)) context.presentation.tags.add(k, v);
+      mirrorTag(context.presentation.tags, key, unit.payload);
     }
     await context.sync();
-    if (caps.tags) await storeBounds(context, pic, caps);
+    if (caps.tags || mirror) await storeBounds(context, pic, caps, unit, key, mirror);
   });
 }
 
@@ -307,13 +442,51 @@ async function showSlide(slideId: string): Promise<void> {
 /** Removes units from the current slide or `slideId`. */
 export async function deleteUnitShapes(unitIds: string[], caps: HostCapabilities, slideId?: string): Promise<number> {
   if (!unitIds.length || !caps.shapes) return 0;
-  return PowerPoint.run(async (context) => deleteUnits(context, targetSlide(context, caps, slideId), new Set(unitIds)));
+  return PowerPoint.run(async (context) => {
+    const mirror = await DocumentMirror.load(context, caps.customProperties);
+    const { removed } = await replaceUnits(context, targetSlide(context, caps, slideId), new Set(unitIds), caps, mirror);
+    if (!removed.length || !caps.customProperties) return removed.length;
+    const gone = new Map(removed.map(id => [id.toUpperCase(), id]));
+    const slides = context.presentation.slides;
+    slides.load("items/id");
+    await context.sync();
+    for (const slide of slides.items) slide.shapes.load("items/name");
+    await context.sync();
+    for (const slide of slides.items) for (const shape of slide.shapes.items) {
+      const owner = parseName(shape.name);
+      if (owner) gone.delete((owner.mirrorId ?? owner.unitId).toUpperCase());
+    }
+    if (gone.size) {
+      for (const id of gone.values()) mirror?.remove(id);
+      await context.sync();
+    }
+    return removed.length;
+  });
 }
 
 async function readTags(context: PowerPoint.RequestContext, coll: PowerPoint.TagCollection): Promise<Map<string, string>> {
   coll.load("items/key,items/value");
   await context.sync();
   return new Map(coll.items.map((t) => [t.key.toUpperCase(), t.value]));
+}
+
+export async function readPresentationThresholds(caps: HostCapabilities): Promise<CheckThresholds | undefined> {
+  if (!caps.customProperties && !caps.tags) return undefined;
+  return PowerPoint.run(async context => {
+    const mirror = await DocumentMirror.load(context, caps.customProperties);
+    return mirror?.thresholds() ?? (caps.tags ? parseThresholds((await readTags(context, context.presentation.tags)).get(LIMITS_KEY)) : undefined);
+  });
+}
+
+export async function writePresentationThresholds(caps: HostCapabilities, limits: CheckThresholds): Promise<void> {
+  if (!caps.customProperties && !caps.tags) return;
+  const json = JSON.stringify(limits);
+  await PowerPoint.run(async context => {
+    const mirror = await DocumentMirror.load(context, caps.customProperties);
+    mirror?.writeThresholds(json);
+    if (caps.tags) context.presentation.tags.add(LIMITS_KEY, json);
+    await context.sync();
+  });
 }
 
 /** Reads the selected InventaSketch unit (group, picture or member shape) with model and bounds. */
@@ -328,42 +501,46 @@ export async function readSelectedUnit(caps: HostCapabilities): Promise<UnitOnSl
 export async function readSelectedUnits(caps: HostCapabilities): Promise<UnitOnSlide[]> {
   if (!caps.selection) return [];
   return PowerPoint.run(async (context) => {
-    const sel = context.presentation.getSelectedShapes();
-    sel.load(caps.rotation ? "items/name,items/left,items/top,items/width,items/height,items/rotation" : "items/name,items/left,items/top,items/width,items/height");
-    await context.sync();
+    const selected = await selectedOwners(context, caps);
+    const mirror = await DocumentMirror.load(context, caps.customProperties);
+    const presentationTags = caps.tags ? await readTags(context, context.presentation.tags) : new Map<string, string>();
+    const checkThresholds = mirror?.thresholds() ?? parseThresholds(presentationTags.get(LIMITS_KEY));
     const out: UnitOnSlide[] = [];
-    for (const shape of sel.items) {
+    for (const shape of selected) {
       const tags = caps.tags ? await readTags(context, shape.tags) : new Map<string, string>();
       const parsed = parseName(shape.name);
       const unitId = tags.get(TAG_ID) ?? parsed?.unitId;
       if (!unitId || out.some((u) => u.unitId === unitId)) continue;
-      let payload = joinTag(TAG_MODEL, tags);
-      if (!payload && caps.tags) payload = joinTag(mirrorKey(unitId), await readTags(context, context.presentation.tags));
-      let stored: UnitOnSlide["stored"];
-      try {
-        stored = tags.has(TAG_BOUNDS) ? JSON.parse(tags.get(TAG_BOUNDS)!) : undefined;
-      } catch {
-        stored = undefined;
-      }
+      const key = parsed?.mirrorId ?? unitId;
+      const payload = joinTag(TAG_MODEL, tags) || mirror?.model(key) || joinTag(mirrorKey(key), presentationTags);
+      // A loose member has different bounds from the unit recorded in the mirror.
+      const stored = /#\d+$/.test(shape.name) ? undefined : storedBounds(tags, mirror, key);
       const current: UnitOnSlide["current"] = { left: shape.left, top: shape.top, width: shape.width, height: shape.height };
       if (caps.rotation) current.rotation = shape.rotation;
-      out.push({ unitId, type: tags.get(TAG_TYPE) ?? parsed?.type ?? "", payload, stored, current });
+      out.push({ unitId, type: tags.get(TAG_TYPE) ?? parsed?.type ?? "", payload, stored, current, checkThresholds });
     }
     return out;
   });
 }
 
-/** Stores the current bounds of the selected unit as its reference (after the model adopted a native edit). */
-export async function acknowledgeSelectedBounds(unitId: string, caps: HostCapabilities): Promise<void> {
-  if (!caps.selection || !caps.tags) return;
-  await PowerPoint.run(async (context) => {
-    const sel = context.presentation.getSelectedShapes();
-    sel.load("items/name");
-    await context.sync();
-    const shape = sel.items.find((s) => parseName(s.name)?.unitId === unitId);
-    if (shape) await storeBounds(context, shape, caps);
-    await context.sync();
-  });
+export function storedBounds(tags: Map<string, string>, mirror: DocumentMirror | undefined, id: string): HostBounds | undefined {
+  return referenceBounds(tags, mirror?.bounds(id));
+}
+
+function referenceBounds(tags: Map<string, string>, mirrored?: HostBounds): HostBounds | undefined {
+  const tag = tags.get(TAG_BOUNDS), rotation = tags.get(TAG_ROTATION);
+  const local = tagBounds(tag, rotation);
+  // The old COM shape tag has four coordinates. Its matching document property also records the reference rotation.
+  if (local && mirrored && tag?.includes(";") && rotation === undefined &&
+      (["left", "top", "width", "height"] as const).every(k => Math.abs(local[k] - mirrored[k]) < 0.01))
+    return { ...local, rotation: mirrored.rotation };
+  return local ?? mirrored;
+}
+
+/** Clockwise rotation since drawing. Hosts without the rotation API cannot report a delta. */
+export function nativeRotation(stored: HostBounds, current: HostBounds): number {
+  if (stored.rotation === undefined || current.rotation === undefined) return 0;
+  return ((current.rotation - stored.rotation + 180) % 360 + 360) % 360 - 180;
 }
 
 /** True if the user moved/resized/rotated the unit natively since it was drawn (tolerance 0.5 pt / 0.5°). */
@@ -372,5 +549,5 @@ export function nativelyEdited(u: UnitOnSlide): boolean {
   if (!s) return false;
   const d = (a: number, b: number) => Math.abs(a - b) > 0.5;
   return d(s.left, u.current.left) || d(s.top, u.current.top) || d(s.width, u.current.width) || d(s.height, u.current.height)
-    || (s.rotation !== undefined && u.current.rotation !== undefined && d(s.rotation, u.current.rotation));
+    || Math.abs(nativeRotation(s, u.current)) > 0.5;
 }

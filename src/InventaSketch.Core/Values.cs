@@ -196,6 +196,39 @@ namespace InventaSketch.Core
     public sealed record ValueCheck(string Id, CheckSeverity Severity, I18nText Message, string Rule, Func<ValueCheckContext, bool> Violated)
     {
         public string? Source { get; init; }
+        public IReadOnlyList<CheckLimitSpec> Limits { get; init; } = Array.Empty<CheckLimitSpec>();
+    }
+
+    /// <summary>Drawing-wide overrides in the unit declared by the rule. A missing end uses the rule's default.</summary>
+    public sealed record CheckRange(double? Min, double? Max)
+    {
+        public bool Outside(double value, double relativeTolerance = 0) =>
+            value < Min * (1 - relativeTolerance) || value > Max * (1 + relativeTolerance);
+    }
+
+    public sealed record CheckLimitSpec(string Key, I18nText Name, string Unit, double? Min, double? Max)
+    {
+        public double? Ceiling { get; init; }
+        /// <summary>A maximum the user may supply when the rule assumes no default, e.g. cable voltage drop.</summary>
+        public bool OptionalUpper { get; init; }
+        public bool HasLower => Min.HasValue;
+        public bool HasUpper => Max.HasValue || OptionalUpper;
+
+        public static IReadOnlyList<CheckLimitSpec> For(IEnumerable<ObjectType> types) =>
+            types.OfType<IValueChecks>().SelectMany(t => t.ValueChecks).SelectMany(c => c.Limits)
+                .GroupBy(s => s.Key, StringComparer.Ordinal).Select(g => g.First()).OrderBy(s => s.Key, StringComparer.Ordinal).ToList();
+
+        internal bool Accepts(double? lower, double? upper)
+        {
+            bool Valid(double? n) => !n.HasValue || (!double.IsNaN(n.Value) && !double.IsInfinity(n.Value)
+                && n.Value >= 0 && !(n > Ceiling));
+            return (!lower.HasValue || HasLower) && (!upper.HasValue || HasUpper)
+                && Valid(lower) && Valid(upper) && !((lower ?? Min) > (upper ?? Max));
+        }
+
+        public CheckRange Effective(DocumentSettings settings) =>
+            settings.CheckThresholds is { } map && map.TryGetValue(Key, out var range) && range is not null && Accepts(range.Min, range.Max)
+                ? new CheckRange(range.Min ?? Min, range.Max ?? Max) : new CheckRange(Min, Max);
     }
 
     /// <summary>What a check sees: the element and its solved values.</summary>

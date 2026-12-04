@@ -866,14 +866,15 @@ namespace InventaSketch.Modules.Energy
             c => c["Isc"] is double i && c["IdcMax"] is double max && i > max * (1 + Rel))
         { Source = "S33" };
 
-        /// <summary>pv.dcac: DC/AC ratio outside 0.8 … 1.5 (default user range) [S34].</summary>
+        private static readonly CheckLimitSpec DcAcLimit = new("pv.dcac", T("PV DC/AC ratio", "PV-DC/AC-Verhältnis"), "1", 0.8, 1.5);
+
+        /// <summary>pv.dcac: DC/AC ratio outside the configured range (default 0.8 … 1.5) [S34].</summary>
         private static ValueCheck DcAcRange() => new(
             "pv.dcac", CheckSeverity.Info,
-            T("The DC/AC ratio is outside the usual range of 0.8–1.5. Check the inverter size against the PV power.",
-              "Das DC/AC-Verhältnis liegt außerhalb des üblichen Bereichs von 0,8–1,5. Wechselrichtergröße gegen die PV-Leistung prüfen."),
-            "R ∉ [0.8, 1.5]",
-            c => c["R"] is double r && (r < 0.8 * (1 - Rel) || r > 1.5 * (1 + Rel)))
-        { Source = "S34" };
+            T("The DC/AC ratio is outside the configured range. Check the inverter size against the PV power.",
+              "Das DC/AC-Verhältnis liegt außerhalb des eingestellten Bereichs. Wechselrichtergröße gegen die PV-Leistung prüfen."),
+            "R_min ≤ P_DC / P_AC,rated ≤ R_max", c => c["R"] is double r && DcAcLimit.Effective(c.Context.Doc.Settings).Outside(r, Rel))
+        { Source = "S34", Limits = new[] { DcAcLimit } };
 
         /// <summary>bat.crate: C-rate above the datasheet maximum [S35].</summary>
         private static ValueCheck CRateCheck() => new(

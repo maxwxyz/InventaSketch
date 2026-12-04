@@ -19,6 +19,38 @@ namespace InventaSketch.AddIn.Tests
         }
 
         [Fact]
+        public void OperatingPointPreviewRendersTheWholeTemporaryChartWhileTheSlideKeepsItsPumpFlow()
+        {
+            var registry = ModuleCatalog.CreateDefault();
+            var pump = registry.Create(registry.Item("process.pump.centrifugal")!, Vec2.Zero)
+                .WithParam("curveH0", "40 m").WithParam("curveQmax", "100 m³/h")
+                .WithParam("curveHstat", "10 m").WithParam("flowRate", "70 m³/h");
+            var slide = Characteristics.InsertChart(Unit(pump), pump, "pump", registry.Type(Characteristics.ChartTypeId)!);
+            var chart = slide.Objects.Values.Single(o => o.Type == Characteristics.ChartTypeId);
+            var source = new SketchUnit(null!, pump.Id, Unit(pump), default);
+            var chartUnit = new SketchUnit(null!, chart.Id, Unit(chart), default);
+            Assert.True(SketchUnits.HasDependentDisplays(registry, new[] { source, chartUnit }));
+            Assert.False(SketchUnits.HasDependentDisplays(registry, new[] { source }));
+
+            var context = SketchUnits.WithContext(chartUnit.Doc, new[] { source });
+            var ctx = new RenderContext(context, Lang.En).For(registry);
+            var grip = registry.DragHandles(chart, ctx).Single(h => h.Key == "op.op");
+            // Sample 21 on the pump curve corresponds to 50 m³/h.
+            var target = registry.PageAnchors(chart, ctx).Single(a => a.Id == "s1.21").P;
+            var preview = OnSlideController.PreviewGrip(registry, context, chart, grip, target, Lang.En);
+            Assert.Same(pump, context.Get(pump.Id));
+            Assert.NotEqual(grip.Position, preview.Handle!.Position);
+            Assert.NotEqual(grip.Label.En, preview.Handle.Label.En);
+            var committed = DocumentHandles.Move(registry, context, chart.Id, grip.Key, target, Lang.En);
+            var committedDrawing = Prim.Flatten(registry.Render(chart, new RenderContext(committed, Lang.En))).ToList();
+            Assert.Equal(SvgRenderer.RenderPrimitives(committedDrawing), SvgRenderer.RenderPrimitives(preview.Drawing));
+            Assert.NotEqual(SvgRenderer.RenderPrimitives(Prim.Flatten(registry.Render(chart, ctx)).ToList()),
+                SvgRenderer.RenderPrimitives(preview.Drawing));
+            Assert.Equal(50, Characteristics.Resolve(registry, preview.Doc, Characteristics.LinkOf(chart))!.Point("op")!.X, 8);
+            Assert.Equal(70, Characteristics.Resolve(registry, context, Characteristics.LinkOf(chart))!.Point("op")!.X, 8);
+        }
+
+        [Fact]
         public void WallsInSeparateUnitsJoinWhenRenderedWithContext()
         {
             var registry = ModuleCatalog.CreateDefault();

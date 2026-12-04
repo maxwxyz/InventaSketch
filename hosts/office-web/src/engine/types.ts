@@ -91,7 +91,13 @@ export interface DesignationInfo { key: string; designation: string; ids: string
 export interface CheckInfo { id: string; objectId: string; severity: "info" | "hint" | "warning"; message: string; rule: string; source?: string | null }
 
 /** Calc 6 settings of the drawing (engine `valueSettings`): muted checks and preferred display units per quantity kind. */
-export interface ValueSettings { mutedChecks: string[]; unitPreferences: Record<string, string> }
+export interface ValueSettings { mutedChecks: string[]; unitPreferences: Record<string, string>; checkThresholds?: CheckThresholds }
+export type CheckThresholds = Record<string, { min?: number; max?: number }>;
+export interface CheckLimit {
+  key: string; name: string; unit: string; min?: number; max?: number; defaultMin?: number; defaultMax?: number;
+  hasLower: boolean; hasUpper: boolean; custom: boolean; ceiling?: number;
+}
+export interface RelationCitation { id: string; name: string; formula: string; source: string; citation: string }
 
 /** An insert place on an element (engine `insertHandles`: between table rows and columns), page mm. */
 export interface InsertHandleInfo { key: string; x: number; y: number; dx: number; dy: number; label: string }
@@ -118,6 +124,8 @@ export type MotionInfo =
 export interface MotionPreview { ids: string[]; svg: string }
 
 export interface EditorState {
+  /** Drawing-wide check overrides; {} is an explicit reset, absence allows adoption from older embedded drawings. */
+  checkThresholds?: CheckThresholds;
   session: string;
   revision: number;
   pageId: string;

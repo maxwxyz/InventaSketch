@@ -218,9 +218,51 @@ namespace InventaSketch.AddIn.OnSlide
             Log.Info("Value card: " + model.Title + (focusKey is null ? "" : " [" + focusKey + "]"));
             var calculator = ValueCard.ShowCard(model, focusKey, at, _view?.MainWindow ?? IntPtr.Zero, lang, actions);
             if (calculator == ValueCard.SheetCommand) ShowCalcSheet(new[] { objectId });
+            else if (calculator == ValueCard.ReferencesCommand) ShowLimitsAndSources(objectId);
             else if (calculator is not null) CalculatorDialog.ShowCalculator(lang, calculator);
             if (_mode == Mode.Armed && _view is { } view) { ShowBar(view); DrawPointHandles(view); }
         }
+
+        private void ShowLimitsAndSources(string id)
+        {
+            if (CurrentSlide() is not { } slide || Presentation() is not { } presentation
+                || UnitHolding(slide, id) is not { } unit || unit.Doc.Get(id) is not { } o) return;
+            var registry = _registry();
+            var lang = _lang();
+            var doc = ValueDoc(unit);
+            var table = ValueSolver.Solve(doc, registry, new[] { id }, null, lang);
+            var selected = CheckLimitSpec.For(new[] { registry.Type(o.Type)! });
+            var sources = ValueSources.For(table, new[] { id }, lang);
+            using var dialog = new LimitsAndSourcesDialog(lang, selected, sources, doc.Settings,
+                updated => StoreThresholds(presentation, updated));
+            dialog.ShowDialog();
+        }
+
+        private void StoreThresholds(PowerPoint.Presentation presentation, DocumentSettings settings)
+        {
+            _app.StartNewUndoEntry();
+            ValueDocSettings.SetThresholds(presentation, settings);
+            _badgeDoc = null;
+        }
+
+        internal bool SetCheckThresholdOf(string key, string lower, string upper) => OnUi(() =>
+        {
+            if (Presentation() is not { } p || CheckLimitSpec.For(_registry().Types).FirstOrDefault(spec => spec.Key == key) is not { } spec)
+                return false;
+            var settings = _unit is null ? ValueDocSettings.Apply(p, new DocumentSettings()) : ValueDoc(_unit).Settings;
+            var updated = settings.WithCheckLimit(spec, LimitsAndSourcesDialog.ReadBound(lower), LimitsAndSourcesDialog.ReadBound(upper));
+            if (settings != updated) StoreThresholds(p, updated);
+            return true;
+        });
+
+        internal string ValueSourcesOf(string shapeName) => OnUi(() =>
+        {
+            var slide = CurrentSlide();
+            if (slide is null || ValueObjectOf(slide, shapeName, out var unit) is not { } o || unit is null) return "";
+            var lang = _lang();
+            var table = ValueSolver.Solve(ValueDoc(unit), _registry(), new[] { o.Id }, null, lang);
+            return LimitsAndSourcesDialog.SourceText(ValueSources.For(table, new[] { o.Id }, lang), lang);
+        });
 
         /// <summary>
         /// The calculation sheet (Calc 6) of <paramref name="objectIds"/>, else of the selected elements, else of the whole

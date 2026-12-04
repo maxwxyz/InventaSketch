@@ -32,6 +32,18 @@ namespace InventaSketch.Modules.Mechanical.Tests
             return Edits.Add(doc, doc.Pages[0].Id, objs);
         }
 
+        [Fact]
+        public void BeltSpeedUsesTheDrawingLimitAndIncludesTheBoundary()
+        {
+            var r = Fx.Reg();
+            var belt = Make(r, "mech.belt.open", "b", 50, 40).WithParam("linSpeed", "35 m/s");
+            var doc = Doc(belt);
+            var limit = CheckLimitSpec.For(new[] { r.Type(belt.Type)! }).Single(s => s.Key == "mech.belt.speed");
+            bool Exceeds(SketchDocument d) => ValueSolver.Checks(Solve(d, r), r, new RenderContext(d)).Any(f => f.CheckId == "mech.belt.speed");
+            Assert.True(Exceeds(doc));
+            Assert.False(Exceeds(doc with { Settings = doc.Settings.WithCheckLimit(limit, null, 35) }));
+        }
+
         /// <summary>Spur gear in the schematic view with the pitch diameter z (mm) so neighbours mesh; z entered.</summary>
         private static SketchObject Gear(Registry r, string id, int z, double x, double y)
             => Make(r, "mech.spur.stick", id, x, y, 8, z).WithParam("teeth", z);

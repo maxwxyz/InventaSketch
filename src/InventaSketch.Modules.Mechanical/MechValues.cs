@@ -361,7 +361,7 @@ namespace InventaSketch.Modules.Mechanical
         private static Spec Belt(MechType type)
         {
             var vars = new[] { LinSpeed(), Force(T("Effective pull", "Umfangskraft")), Power(VarRelevance.Card) };
-            return new Spec(vars, new[] { LinPower }, WithShow(PLinSpeed, PForce, PPower), Array.Empty<ValueCheck>());
+            return new Spec(vars, new[] { LinPower }, WithShow(PLinSpeed, PForce, PPower), new[] { BeltSpeedCheck() });
         }
 
         private static Spec Chain(MechType type)
@@ -944,6 +944,15 @@ namespace InventaSketch.Modules.Mechanical
             "T ≤ T_slip",
             c => c["Ts"] is double ts && c["T"] is double t && t > ts * (1 + Rel))
         { Source = "S18" };
+
+        private static readonly CheckLimitSpec BeltSpeedLimit = new("mech.belt.speed", T("Maximum belt speed", "Maximale Riemengeschwindigkeit"), "m/s", null, 30);
+
+        private static ValueCheck BeltSpeedCheck() => new(
+            "mech.belt.speed", CheckSeverity.Hint,
+            T("The belt speed exceeds the configured limit. Check the speed against the belt's rating.",
+              "Die Riemengeschwindigkeit überschreitet die eingestellte Grenze. Mit der zulässigen Geschwindigkeit des Riemens vergleichen."),
+            "|v| ≤ v_max", c => c["v"] is double v && BeltSpeedLimit.Effective(c.Context.Doc.Settings).Outside(Math.Abs(v), Rel))
+        { Source = "S18", Limits = new[] { BeltSpeedLimit } };
 
         /// <summary>mech.bearing.life: L₁₀h below the required life the user entered [S19].</summary>
         private static ValueCheck BearingLife() => new(

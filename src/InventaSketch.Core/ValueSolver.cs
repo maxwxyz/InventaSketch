@@ -290,12 +290,13 @@ namespace InventaSketch.Core
             };
         }
 
-        /// <summary>Solves the values of <paramref name="ids"/> (null = every object of the first page) in <paramref name="doc"/>.</summary>
-        public static ValueTable Solve(SketchDocument doc, Registry registry, IEnumerable<string>? ids, ValueSolveOptions? options = null, Lang lang = Lang.En)
+        /// <summary>Objects read by the value solver from the given starting objects, without computing their values.</summary>
+        public static IReadOnlyList<SketchObject> ScopeOf(SketchDocument doc, Registry registry, IEnumerable<string> ids, Lang lang)
+            => CollectScope(doc, registry, ids, new ValueSolveOptions().MaxObjects, lang).Objects;
+
+        private static (List<SketchObject> Objects, List<BoundRelation> Links) CollectScope(SketchDocument doc, Registry registry,
+            IEnumerable<string>? ids, int maxObjects, Lang lang)
         {
-            var opt = options ?? new ValueSolveOptions();
-            var sw = Stopwatch.StartNew();
-            var table = new ValueTable { Settings = doc.Settings };
             // The context names the registry: links and checks of the types read their neighbours through it.
             var ctx = new RenderContext(doc, lang).For(registry);
 
@@ -308,7 +309,7 @@ namespace InventaSketch.Core
             var queue = new Queue<string>(start);
             void Drain()
             {
-                while (queue.Count > 0 && scope.Count < opt.MaxObjects)
+                while (queue.Count > 0 && scope.Count < maxObjects)
                 {
                     var id = queue.Dequeue();
                     if (!inScope.Add(id) || doc.Get(id) is not { } o) continue;
@@ -338,7 +339,7 @@ namespace InventaSketch.Core
                 {
                     join.Hop();
                     join.Link();
-                    if (queue.Count == 0 || scope.Count >= opt.MaxObjects) break;
+                    if (queue.Count == 0 || scope.Count >= maxObjects) break;
                     Drain();
                 }
             }
@@ -346,6 +347,16 @@ namespace InventaSketch.Core
             {
                 ValueNets.EndRecording(previousRecorder);
             }
+            return (scope, links);
+        }
+
+        /// <summary>Solves the values of <paramref name="ids"/> (null = every object of the first page) in <paramref name="doc"/>.</summary>
+        public static ValueTable Solve(SketchDocument doc, Registry registry, IEnumerable<string>? ids, ValueSolveOptions? options = null, Lang lang = Lang.En)
+        {
+            var opt = options ?? new ValueSolveOptions();
+            var sw = Stopwatch.StartNew();
+            var table = new ValueTable { Settings = doc.Settings };
+            var (scope, links) = CollectScope(doc, registry, ids, opt.MaxObjects, lang);
 
             // 2. Variables with their entered values; local relations.
             var objectIds = new List<string>();

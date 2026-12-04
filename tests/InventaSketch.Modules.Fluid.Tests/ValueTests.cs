@@ -189,6 +189,24 @@ namespace InventaSketch.Modules.Fluid.Tests
             Assert.Contains(Checks(r, Build("6 mm")), f => f.CheckId == "fluid.velocity" && f.ObjectId == "l1");
         }
 
+        [Theory]
+        [InlineData("S", "working", "fluid.velocity.suction")]
+        [InlineData("P", "working", "fluid.velocity.pressure")]
+        [InlineData("P", "drain", "fluid.velocity.return")]
+        public void LineSpeedUsesOnlyTheLimitForItsFunction(string port, string kind, string key)
+        {
+            var r = Fx.Reg();
+            var doc = Doc(Make(r, "fluid.pump", "p"), Make(r, "fluid.gauge", "g"),
+                Line(r, "l", ("p", port), ("g", "P")).WithParam("kind", kind).WithParam("velocity", "7 m/s"));
+            var specs = CheckLimitSpec.For(new[] { r.Type("fluid.line")! });
+            var settings = doc.Settings;
+            foreach (var other in specs.Where(s => s.Key.StartsWith("fluid.velocity.") && s.Key != key))
+                settings = settings.WithCheckLimit(other, null, 7);
+            Assert.Contains(Checks(r, doc with { Settings = settings }), f => f.CheckId == "fluid.velocity");
+            settings = settings.WithCheckLimit(specs.Single(s => s.Key == key), null, 7);
+            Assert.DoesNotContain(Checks(r, doc with { Settings = settings }), f => f.CheckId == "fluid.velocity");
+        }
+
         [Fact]
         public void AccumulatorUsableVolumeIsothermal()
         {

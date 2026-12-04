@@ -34,11 +34,18 @@ Assert-Isk $S $m.Success 'the chart has the operating-point grip'
 if (-not $m.Success) { return }
 $px = ConvertTo-IskPixel $S @(([double]$m.Groups[2].Value * 25.4 / 72), ([double]$m.Groups[3].Value * 25.4 / 72))
 $chart.Select(); Start-Sleep 3
-Invoke-IskDrag -From @($px[0], $px[1]) -To @(($px[0] - 90), $px[1]) -BeforeRelease { Save-IskShot $S '2-dragging' }
+Invoke-IskDrag -From @($px[0], $px[1]) -To @(($px[0] - 90), $px[1]) -BeforeRelease {
+    Save-IskShot $S '2-dragging'
+    $during = [string]$addin.Values((Find 'process\.pump\.centrifugal').Name)
+    Assert-Isk $S ($during -eq $v0) 'the live chart preview leaves the saved source values unchanged'
+}
 Start-Sleep 4
 $pump = Find 'process\.pump\.centrifugal'
 $v1 = [string]$addin.Values($pump.Name)
 Write-IskInfo ("pump values after: " + $v1.Substring(0, [Math]::Min(200, $v1.Length)))
 Assert-Isk $S ($v1 -ne $v0) 'dragging the operating point changed the pump values'
 Save-IskShot $S '3-after'
+$S.App.CommandBars.ExecuteMso('Undo'); Start-Sleep 2
+Assert-Isk $S (([string]$addin.Values((Find 'process\.pump\.centrifugal').Name)) -eq $v0) 'one undo restores the original pump after the operating-point drag'
+Assert-Isk $S (([string]$addin.DragHandlesOf((Find 'chart\.linked').Name)) -eq $raw) 'undo also restores the chart marker'
 [void]$addin.SetValueLevel('quick')

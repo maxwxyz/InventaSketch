@@ -79,7 +79,7 @@ type Drag =
   | { kind: "chain"; id: string; side: ChainSide; from: Vec2; cur: Vec2; moved: boolean; centre: Vec2 }
   | { kind: "port"; id: string; port: BuildPortInfo; plus: Vec2; startClient: Vec2; moved: boolean; to?: { x: number; y: number; delta: number } }
   /** A grip on a value (chart limit line, value line, marker, data point) dragged to `to` (the element constrains and snaps it). */
-  | { kind: "grip"; id: string; grip: DragHandleInfo; startClient: Vec2; moved: boolean; to?: Vec2; offset?: Vec2; start?: Vec2 }
+  | { kind: "grip"; id: string; grip: DragHandleInfo; startClient: Vec2; moved: boolean; offset?: Vec2; start?: Vec2 }
   /** A corner dot dragged (or clicked): a new corner on segment `seg`, starting at `start`, moved to `pos`. */
   | { kind: "corner"; obj: ObjectInfo; seg: SegmentHandleInfo; start: Vec2; pos: Vec2; startClient: Vec2; moved: boolean; snapped: boolean }
   /** A branch dragged out of a line (a click adds a short stub). */
@@ -684,18 +684,27 @@ export class Stage {
     });
   }
 
-  /** Live preview of a dragged grip: where it lands (snapped by the element) and its new value beside the pointer. */
+  /** A linked operating point can reshape the chart, so replace its drawing on the stage for the preview. */
   private showGrip(id: string, grip: DragHandleInfo, to: Vec2, client: Vec2): void {
-    if (this.drag?.kind !== "grip") return;
-    let h: DragHandleInfo | null = null;
+    if (this.drag?.kind !== "grip" || this.drag.id !== id) return;
+    let preview;
     try {
-      h = this.host.session().moveHandlePreview(id, grip.key, to.x, to.y, lang());
+      preview = this.host.session().moveHandlePreview(id, grip.key, to.x, to.y, lang());
     } catch {
-      h = null;
+      this.clearGripPreview(id);
+      return;
     }
-    if (!h) return;
+    const h = preview.handle;
+    if (!h) { this.clearGripPreview(id); return; }
     const size = 9 / this.scale;
-    if (grip.byPart) {
+    this.contentOf(id)?.classList.toggle("isk-grip-source", !!preview.svg);
+    if (preview.svg) {
+      this.drawHalo();
+      this.overlay.replaceChildren();
+      this.partLayer.style.visibility = "hidden";
+      this.ghost.replaceChildren(...svgChildren(preview.svg),
+        s("rect", { class: "isk-grip-ghost", x: h.x - size / 2, y: h.y - size / 2, width: size, height: size }));
+    } else if (grip.byPart) {
       // A whole curve: its outline moved by the snapped offset (the values move along on release).
       const dx = h.x - grip.x, dy = h.y - grip.y;
       this.ghost.replaceChildren(...(this.partLines ?? []).map((l) => s("polyline", { class: "isk-part-ghost", points: l.map((p) => `${p[0] + dx},${p[1] + dy}`).join(" ") })));
@@ -706,6 +715,14 @@ export class Stage {
       );
     }
     this.showScaleLabel(h.label, client);
+  }
+
+  private clearGripPreview(id: string): void {
+    this.gripThrottle.cancel();
+    this.contentOf(id)?.classList.remove("isk-grip-source");
+    this.partLayer.style.visibility = "";
+    this.ghost.replaceChildren();
+    this.hideScaleLabel();
   }
 
   /** Build ports of a single selected element (engine `buildPorts`), cached per selection and revision. */
@@ -1537,8 +1554,8 @@ export class Stage {
         case "grip": {
           if (!d.moved && Math.hypot(e.clientX - d.startClient.x, e.clientY - d.startClient.y) < 4) return;
           d.moved = true;
-          d.to = d.offset ? { x: p.x + d.offset.x, y: p.y + d.offset.y } : p;
-          this.gripThrottle.push(d.id, d.grip, d.to, { x: e.clientX, y: e.clientY });
+          const to = d.offset ? { x: p.x + d.offset.x, y: p.y + d.offset.y } : p;
+          this.gripThrottle.push(d.id, d.grip, to, { x: e.clientX, y: e.clientY });
           return;
         }
         case "draw": {
@@ -1805,10 +1822,11 @@ export class Stage {
       switch (d.kind) {
         case "grip": {
           // Release: one undo step with the value the element snaps to; a click selects the grip's part.
-          this.gripThrottle.cancel();
-          this.ghost.replaceChildren();
-          if (d.moved && d.to) this.host.apply(session.moveHandle(d.id, d.grip.key, d.to.x, d.to.y), true);
-          else if (d.grip.byPart && d.start) this.host.clickPart?.(d.id, d.start, 6 / this.scale);
+          this.clearGripPreview(d.id);
+          if (d.moved) {
+            const to = this.toPage(e.clientX, e.clientY);
+            this.host.apply(session.moveHandle(d.id, d.grip.key, to.x + (d.offset?.x ?? 0), to.y + (d.offset?.y ?? 0)), true);
+          } else if (d.grip.byPart && d.start) this.host.clickPart?.(d.id, d.start, 6 / this.scale);
           else if (d.grip.part) this.host.selectPart?.(d.id, d.grip.part);
           else this.drawOverlay();
           break;
@@ -1995,8 +2013,8 @@ export class Stage {
     this.guides.replaceChildren();
     this.hideScaleLabel();
     this.clearCoupling();
-    if (d?.kind === "port" || d?.kind === "grip" || d?.kind === "branch") this.ghost.replaceChildren();
-    if (d?.kind === "grip") this.gripThrottle.cancel();
+    if (d?.kind === "port" || d?.kind === "branch") this.ghost.replaceChildren();
+    if (d?.kind === "grip") this.clearGripPreview(d.id);
     if (d?.kind === "motion") this.clearMotionPreview(d);
     if (d && "ids" in d) this.resetPreview(d.ids);
     else this.drawOverlay();

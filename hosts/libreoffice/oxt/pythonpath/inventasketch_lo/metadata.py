@@ -27,10 +27,12 @@ BOUNDS_PREFIX = "ISK_BOUNDS_"
 CHUNK = 60000
 
 _ID = re.compile(r"^[0-9A-Za-z_.-]{1,64}$")
+_MIRROR = re.compile(r"^m[0-9a-f]{32}$")
 
 
-def unit_name(unit_type, unit_id):
-    return "%s%s:%s" % (NAME_PREFIX, unit_type, unit_id)
+def unit_name(unit_type, unit_id, mirror_id=None):
+    suffix = "@" + mirror_id if mirror_id and mirror_id != unit_id else ""
+    return "%s%s:%s%s" % (NAME_PREFIX, unit_type, unit_id, suffix)
 
 
 def parse_name(name):
@@ -41,9 +43,21 @@ def parse_name(name):
     if ":" not in rest:
         return None
     unit_type, unit_id = rest.rsplit(":", 1)
+    if "@" in unit_id:
+        unit_id, alias = unit_id.split("@", 1)
+        if not _MIRROR.fullmatch(alias):
+            return None
     if not unit_type or not _ID.match(unit_id):
         return None
     return unit_type, unit_id
+
+
+def mirror_key(name):
+    """Document-property key for this shape. Copies can share the semantic id on different slides."""
+    parsed = parse_name(name)
+    if parsed is None:
+        return None
+    return name.rsplit("@", 1)[1] if "@" in name.rsplit(":", 1)[1] else parsed[1]
 
 
 def model_property(unit_id):

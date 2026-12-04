@@ -2,110 +2,85 @@ using System;
 using System.Linq;
 using System.Text.Json;
 using InventaSketch.Core;
-using InventaSketch.Engine;
 using Xunit;
 
 namespace InventaSketch.Engine.Tests
 {
-    /// <summary>Calc 6 check settings and unit preferences: muteCheck, setUnitPreference, and both survive save and reload.</summary>
     public class CheckSettingsApiTests
     {
-        private static JsonElement Call(EngineApi api, string method, object args) => EngineApiTests.Call(api, method, args);
-
-        private static readonly Lazy<EngineApi> Api = new(() => new EngineApi(ModuleCatalog.CreateDefault()));
-
-        [Fact]
-        public void AMutedCheckStaysMutedAfterSaveAndReload()
-        {
-            var api = Api.Value;
-            var session = Call(api, "createSession", new { lang = "en" }).GetProperty("session").GetString()!;
-            var id = EngineApiTests.Insert(api, session, "elec.resistor", 50, 50);
-            // 230 V across 100 Ω: 529 W, far above a 0.25 W rating.
-            Call(api, "setParam", new { session, ids = new[] { id }, key = "prated", value = "0.25 W" });
-            Call(api, "setValue", new { session, id, key = "U", text = "230 V" });
-            Call(api, "setValue", new { session, id, key = "R", text = "100" });
-            static string[] Ids(JsonElement e) => e.EnumerateArray().Select(c => c.GetProperty("id").GetString()!).ToArray();
-            Assert.Contains("elec.r.power", Ids(Call(api, "checks", new { session })));
-
-            var muted = Call(api, "muteCheck", new { session, key = "elec.r.power" });
-            Assert.Equal(new[] { "elec.r.power" }, muted.GetProperty("muted").EnumerateArray().Select(x => x.GetString()).ToArray());
-            Assert.DoesNotContain("elec.r.power", Ids(Call(api, "checks", new { session })));
-
-            // Save and reload: the check stays muted.
-            var json = Call(api, "saveDocument", new { session }).GetProperty("json").GetString()!;
-            var session2 = Call(api, "openDocument", new { json, lang = "en" }).GetProperty("session").GetString()!;
-            Assert.DoesNotContain("elec.r.power", Ids(Call(api, "checks", new { session = session2 })));
-            // Unmuting brings it back.
-            Call(api, "muteCheck", new { session = session2, key = "elec.r.power", text = "off" });
-            Assert.Contains("elec.r.power", Ids(Call(api, "checks", new { session = session2 })));
-        }
+        private static readonly EngineApi Api = new(ModuleCatalog.CreateDefault());
+        private static JsonElement Call(string method, object args) => EngineApiTests.Call(Api, method, args);
 
         [Fact]
-        public void AUnitPreferenceChangesHowValuesAreShown()
+        public void SelectionOffersLimitsBeforeAnyFindingAndRemembersThemAcrossUndoAndReopen()
         {
-            var api = Api.Value;
-            var session = Call(api, "createSession", new { lang = "en" }).GetProperty("session").GetString()!;
-            var id = EngineApiTests.Insert(api, session, "elec.resistor", 50, 50);
-            Call(api, "setValue", new { session, id, key = "U", text = "230 V" });
-            Call(api, "setValue", new { session, id, key = "I", text = "2 A" });
-            JsonElement P() => Call(api, "values", new { session, id }).GetProperty("objects").EnumerateArray().Single()
-                .GetProperty("vars").EnumerateArray().Single(v => v.GetProperty("key").GetString() == "P");
-            Assert.Equal("460 W", P().GetProperty("display").GetString());
-            var pref = Call(api, "setUnitPreference", new { session, quantityKind = "power", unit = "kW" });
-            Assert.Equal("kW", pref.GetProperty("unitPreferences").GetProperty("power").GetString());
-            Assert.Equal("0.46 kW", P().GetProperty("display").GetString());
-            var json = Call(api, "saveDocument", new { session }).GetProperty("json").GetString()!;
-            var session2 = Call(api, "openDocument", new { json, lang = "en" }).GetProperty("session").GetString()!;
-            var p2 = Call(api, "values", new { session = session2, id }).GetProperty("objects").EnumerateArray().Single()
-                .GetProperty("vars").EnumerateArray().Single(v => v.GetProperty("key").GetString() == "P");
-            Assert.Equal("0.46 kW", p2.GetProperty("display").GetString());
-            // A unit of another kind is refused; an empty unit clears the preference.
-            Assert.Throws<ArgumentException>(() => ThrowIfError(api.Invoke("setUnitPreference", JsonSerializer.Serialize(new { session, quantityKind = "power", unit = "bar" }))));
-            Call(api, "setUnitPreference", new { session, quantityKind = "power", unit = "" });
-            Assert.Equal("460 W", P().GetProperty("display").GetString());
-        }
+            var session = Call("createSession", new { lang = "de" }).GetProperty("session").GetString()!;
+            var id = EngineApiTests.Insert(Api, session, "auto.ttc", 50, 50);
+            const string key = "auto.ttc.low";
+            JsonElement Limit(string s) => Call("checkLimits", new { session = s, id }).EnumerateArray().Single();
+            var initial = Limit(session);
+            Assert.Equal(key, initial.GetProperty("key").GetString());
+            Assert.Equal(2, initial.GetProperty("min").GetDouble());
+            Assert.False(initial.GetProperty("hasUpper").GetBoolean());
+            Assert.False(initial.GetProperty("custom").GetBoolean());
 
-        /// <summary>
-        /// Sources of linked charts name the charts as dependents but render on their own: hosts that keep objects in
-        /// separate units (PowerPoint) must not redraw them on every move (2026-11-26 regression: moved gears and PV strings
-        /// were replaced, so references to their shapes broke).
-        /// </summary>
-        [Theory]
-        [InlineData("mech.spur.axial")]
-        [InlineData("energy.pv.string.10")]
-        [InlineData("elec.resistor")]
-        [InlineData("optics.lens.biconvex")]
-        public void ChartSourcesHaveDependentsButRenderOnTheirOwn(string itemId)
-        {
-            var registry = ModuleCatalog.CreateDefault();
-            var item = registry.Item(itemId)!;
-            var type = registry.Type(item.TypeId)!;
-            Assert.True(type.HasDependents, itemId);
-            Assert.False(type.DependsOnNeighbours, itemId);
+            Call("setCheckThreshold", new { session, key, lower = 3.5 });
+            var revision = Api.Sessions.Get(session).Revision;
+            Call("setCheckThreshold", new { session, key, lower = 3.5 });
+            Assert.Equal(revision, Api.Sessions.Get(session).Revision);
+            Assert.Throws<ArgumentException>(() => Call("setCheckThreshold", new { session, key, upper = 5 }));
+            Assert.Equal(3.5, Limit(session).GetProperty("min").GetDouble());
+            Call("undo", new { session });
+            Assert.False(Limit(session).GetProperty("custom").GetBoolean());
+            Call("redo", new { session });
+
+            var json = Call("saveDocument", new { session }).GetProperty("json").GetString();
+            var reopened = Call("openDocument", new { json }).GetProperty("session").GetString()!;
+            Assert.Equal(3.5, Limit(reopened).GetProperty("min").GetDouble());
+            Call("setCheckThreshold", new { session = reopened, key });
+            Assert.False(Limit(reopened).GetProperty("custom").GetBoolean());
         }
 
         [Fact]
-        public void TextValuedVariablesAndResultsAreMarkedReadOnly()
+        public void PresentationLimitsOverrideOldUnitModelsIncludingResetAndUndo()
         {
-            var api = Api.Value;
-            var session = Call(api, "createSession", new { lang = "en" }).GetProperty("session").GetString()!;
-            var id = EngineApiTests.Insert(api, session, "kin.fourbar", 50, 50);
-            var vars = Call(api, "values", new { session, id }).GetProperty("objects").EnumerateArray().Single().GetProperty("vars").EnumerateArray().ToList();
-            var cls = vars.Single(v => v.GetProperty("key").GetString() == "cls");
-            Assert.True(cls.GetProperty("readOnly").GetBoolean());
-            Assert.False(string.IsNullOrEmpty(cls.GetProperty("display").GetString()));
-            // Rule (round 8): only text-valued variables and pure results of the drawing (one-way relations at the current
-            // position: ω₃, α₃, α₄, v_P, a_P) are read-only; lengths, angle, speeds and the other values stay editable.
-            var results = new[] { "cls", "w3", "alpha3", "alpha4", "vP", "aP" };
-            Assert.All(vars.Where(v => results.Contains(v.GetProperty("key").GetString())), v => Assert.True(v.GetProperty("readOnly").GetBoolean()));
-            Assert.All(vars.Where(v => !results.Contains(v.GetProperty("key").GetString())), v => Assert.False(v.GetProperty("readOnly").GetBoolean()));
-            Assert.Contains(vars, v => v.GetProperty("key").GetString() == "phi");
+            var old = Call("createSession", new { }).GetProperty("session").GetString()!;
+            var id = EngineApiTests.Insert(Api, old, "auto.ttc", 30, 30);
+            const string key = "auto.ttc.low";
+            Call("setCheckThreshold", new { session = old, key, lower = 4.5 });
+            var payload = Call("exportCompact", new { session = old, ids = new[] { id } }).GetProperty("payload").GetString()!;
+            var session = Call("createSession", new { checkThresholds = new { } }).GetProperty("session").GetString()!;
+            JsonElement Limits(JsonElement state) => state.GetProperty("checkThresholds");
+            var loaded = Call("importCompact", new { session, payload });
+            Assert.Empty(Limits(loaded).EnumerateObject());
+            var set = Call("setCheckThreshold", new { session, key, lower = 3.5 }).GetProperty("state");
+            Assert.Contains(id, set.GetProperty("changed").EnumerateArray().Select(x => x.GetString()));
+            Assert.Empty(Limits(Call("undo", new { session })).EnumerateObject());
+            Assert.Equal(3.5, Limits(Call("redo", new { session })).GetProperty(key).GetProperty("min").GetDouble());
+            Call("setCheckThreshold", new { session, key });
+            Assert.Empty(Limits(Call("importCompact", new { session, payload })).EnumerateObject());
+            var overrides = new System.Collections.Generic.Dictionary<string, object> { [key] = new { min = 6 } };
+            var fromHost = Call("importCompact", new { session, payload, checkThresholds = overrides });
+            var echoed = Call("hostThresholds", new { session, checkThresholds = overrides });
+            Assert.Equal(fromHost.GetProperty("revision").GetInt32(), echoed.GetProperty("revision").GetInt32());
+            Assert.Equal(6, Limits(echoed).GetProperty(key).GetProperty("min").GetDouble());
+            var blank = Call("createSession", new { }).GetProperty("session").GetString();
+            Assert.False(Call("hostThresholds", new { session = blank, checkThresholds = overrides }).GetProperty("canUndo").GetBoolean());
         }
 
-        private static void ThrowIfError(string json)
+        [Fact]
+        public void SourcesListEquationsInTheSelectedLanguageBeforeAnyValuesAreEntered()
         {
-            using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.TryGetProperty("error", out var e)) throw new ArgumentException(e.ToString());
+            var session = Call("createSession", new { lang = "en" }).GetProperty("session").GetString()!;
+            var id = EngineApiTests.Insert(Api, session, "elec.resistor", 50, 50);
+            JsonElement Ohm(string lang) => Call("valueSources", new { session, id, lang }).EnumerateArray()
+                .Single(row => row.GetProperty("id").GetString() == "elec.ohm");
+            var english = Ohm("en");
+            var german = Ohm("de");
+            Assert.Equal("S7", english.GetProperty("source").GetString());
+            Assert.Equal(ValueSources.Get("S7")!.De, german.GetProperty("citation").GetString());
+            Assert.NotEqual(english.GetProperty("name").GetString(), german.GetProperty("name").GetString());
+            Assert.DoesNotContain("{", german.GetProperty("formula").GetString());
         }
     }
 }

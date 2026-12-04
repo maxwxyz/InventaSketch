@@ -28,4 +28,17 @@ Write-IskInfo ("values: $v0 -> $v1")
 Assert-Isk $S ($v1 -match 'kW') 'the power is shown in kW'
 [void]$addin.SetUnitPreference('power', '')
 [void]$addin.MuteCheck('elec.r.power', $false)
+$sources = [string]$addin.ValueSources((Get-Res).Name)
+Assert-Isk $S ($sources -match 'S[0-9]+' -and $sources -match '=') 'the sources pane contains an equation and its reference'
+$pres = $S.App.ActivePresentation
+$key = 'elec.cable.drop'
+Assert-Isk $S ($addin.SetCheckThreshold($key, '', '4,5')) 'an optional threshold accepts a decimal comma before there is a finding'
+function Read-Limit { try { ($pres.CustomDocumentProperties.Item('ISK_CHECK_LIMITS').Value | ConvertFrom-Json).$key.max } catch { $null } }
+Assert-Isk $S ((Read-Limit) -eq 4.5) 'the presentation stores the 4.5 percent cable limit'
+$S.App.CommandBars.ExecuteMso('Undo'); Start-Sleep 1
+Assert-Isk $S ($null -eq (Read-Limit)) 'one undo restores the original limits'
+$S.App.CommandBars.ExecuteMso('Redo'); Start-Sleep 1
+Assert-Isk $S ((Read-Limit) -eq 4.5) 'redo restores the custom limit'
+Assert-Isk $S ($addin.SetCheckThreshold($key, '', '')) 'the custom threshold can be reset'
+Assert-Isk $S ($null -eq (Read-Limit)) 'restore defaults clears the optional limit'
 [void]$addin.SetValueLevel('quick')

@@ -3,7 +3,7 @@
 
 import { Engine, Session } from "../engine/client";
 import type {
-  ActionInfo, ArrangeOption, BuildPortInfo, Catalog, CatalogItem, ConnectOption, DashStyle, EditorState, ExporterInfo, InspectorInfo, ObjectInfo, PreflightResult,
+  ActionInfo, ArrangeOption, BuildPortInfo, Catalog, CatalogItem, CheckThresholds, ConnectOption, DashStyle, EditorState, ExporterInfo, InspectorInfo, ObjectInfo, PreflightResult,
   SuggestionInfo, TraceInfo, TransformEffect, ValueLevel, OtherPageNumerals,
 } from "../engine/types";
 import { download, editorExportScope, exportFileStem, exportPng, exportScopeLabel, exportSvg, resolveExportSource, type ExportSource } from "../export";
@@ -40,6 +40,7 @@ import { PART_PREFIX, addedPart, isPartCommand, keepPart, partActionId, partAfte
 import { assemblyExtends, canTrace, elementCount, filterTransforms, findingCounts, multiBarGroups, importKind, orderFindings, pageMenus, sourceLinks, type PageMenu } from "./uxlogic";
 
 export interface AppOptions {
+  checkThresholds?: CheckThresholds;
   engine: Engine;
   root: HTMLElement;
   office: HostCapabilities;
@@ -120,7 +121,7 @@ export class App {
     this.applyTheme();
     this.prefersDark?.addEventListener?.("change", () => this.applyTheme());
 
-    const first = this.engine.createSession(lang(), opts.pageSize?.w, opts.pageSize?.h);
+    const first = this.engine.createSession(lang(), opts.pageSize?.w, opts.pageSize?.h, opts.checkThresholds);
     this.sessionObj = new Session(this.engine, first.session);
     this.st = first;
     this.configureSnap();
@@ -196,7 +197,7 @@ export class App {
     if (opts.comBridge) {
       this.sync = new ComSync({
         session: () => this.sessionObj,
-        adopt: (s) => { this.apply(s, false); this.toast(t("office.loaded")); },
+        adopt: (s, reason) => { this.apply(s, false); if (reason !== "settings") this.toast(t("office.loaded")); },
         report: (e) => this.report(e),
         hideModules: (ids) => this.hideModules(ids),
       }, opts.comBridge);
@@ -868,6 +869,8 @@ export class App {
   }
 
   apply(next: EditorState, live = false): void {
+    if (live && this.sync && JSON.stringify(this.st?.checkThresholds) !== JSON.stringify(next.checkThresholds))
+      this.sync.scheduleThresholds(next.checkThresholds ?? {}).catch((e) => this.report(e));
     if (next.svg === undefined && this.st) next = { ...next, svg: this.st.svg };
     this.st = next;
     this.stage.render();

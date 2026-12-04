@@ -435,11 +435,16 @@ namespace InventaSketch.Modules.Electrical
             if (o.Str("material", "cu") == "al") yield return BoundRelation.Local(Aluminium, o.Id);
         }
 
-        /// <summary>elec.cable.drop: the relative voltage drop is above the permitted value the user entered (IEC 60364-5-52 clause 525, [S8]).</summary>
+        private static readonly CheckLimitSpec CableDropLimit = new("elec.cable.drop", T("Permitted cable voltage drop", "Zulässiger Spannungsfall der Leitung"), "%", null, null) { OptionalUpper = true, Ceiling = 100 };
+
+        /// <summary>elec.cable.drop: use the cable's own limit first, then the optional drawing limit (IEC 60364-5-52 clause 525, [S8]).</summary>
         public static readonly ValueCheck CableDrop = new("elec.cable.drop", CheckSeverity.Hint,
-            T("The voltage drop of this cable is above the permitted value Δu_max you entered. Choose a larger cross-section or a shorter route.",
-              "Der Spannungsfall dieser Leitung liegt über dem eingegebenen zulässigen Wert Δu_max. Einen größeren Querschnitt oder einen kürzeren Weg wählen."),
-            "Δu ≤ Δu_max", c => c["du"] is double du && ElecValues.Rating(c.Object, "dumax", Quantities.Ratio, "%") is double max && du > max * (1 + 1e-9)) { Source = "S8" };
+            T("The voltage drop of this cable exceeds its permitted value. Check the cross-section and route length.",
+              "Der Spannungsfall dieser Leitung überschreitet ihren zulässigen Wert. Querschnitt und Leitungslänge prüfen."),
+            "Δu ≤ Δu_max", c => c["du"] is double du &&
+                (ElecValues.Rating(c.Object, "dumax", Quantities.Ratio, "%") ?? CableDropLimit.Effective(c.Context.Doc.Settings).Max / 100) is double max &&
+                du > max * (1 + 1e-9))
+        { Source = "S8", Limits = new[] { CableDropLimit } };
 
         /// <summary>
         /// elec.ac.resonance: an AC source drives a resonant circuit within its bandwidth around f₀ (|f − f₀| ≤ B/2): in a series

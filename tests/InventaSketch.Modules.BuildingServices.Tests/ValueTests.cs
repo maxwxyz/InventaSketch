@@ -167,6 +167,8 @@ namespace InventaSketch.Modules.BuildingServices.Tests
             // v = V̇/A = (50/3600 m³/s)/(π · 0.08²/4 m²) = 2.763 m/s.
             Assert.Equal(50 / 3600.0 / (Math.PI * 0.08 * 0.08 / 4), Val(t, "duct", "v"), 9);
             Assert.DoesNotContain(Checks(r, doc), f => f.CheckId == "air.velocity");
+            var limit = CheckLimitSpec.For(new[] { r.Type("bs.duct")! }).Single(s => s.Key == "air.velocity");
+            Assert.Contains(Checks(r, doc with { Settings = doc.Settings.WithCheckLimit(limit, null, 2.5) }), f => f.CheckId == "air.velocity");
             // The default 160 mm duct runs at 0.69 m/s: below 2 m/s, a hint.
             var wide = Doc(doc.Objects.Values.Select(o => o.Id == "duct" ? o.WithParam("width", 160.0) : o).ToArray());
             Assert.Contains(Checks(r, wide), f => f.CheckId == "air.velocity" && f.ObjectId == "duct");
@@ -290,6 +292,13 @@ namespace InventaSketch.Modules.BuildingServices.Tests
             Assert.Empty(Checks(r, Doc(p)));
             var fast = p.WithParam("flowRate", "2000 l/h");
             Assert.Contains(Checks(r, Doc(fast)), f => f.CheckId == "heat.velocity");
+            var limits = CheckLimitSpec.For(new[] { r.Type(p.Type)! });
+            var coldLimit = limits.Single(s => s.Key == "heat.velocity.water");
+            var heatingLimit = limits.Single(s => s.Key == "heat.velocity.heating");
+            var doc = Doc(fast);
+            var settings = doc.Settings.WithCheckLimit(coldLimit, null, 1).WithCheckLimit(heatingLimit, null, 2);
+            Assert.DoesNotContain(Checks(r, doc with { Settings = settings }), f => f.CheckId == "heat.velocity");
+            Assert.Contains(Checks(r, Doc(fast.WithParam("medium", "cold")) with { Settings = settings }), f => f.CheckId == "heat.velocity");
             // Entered d_i 16 mm next to DN 20 is within the approximation, no conflict.
             Assert.Empty(Solve(Doc(p.WithParam("innerDiameter", "16 mm")), r).Conflicts);
         }

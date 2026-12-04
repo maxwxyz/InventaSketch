@@ -342,6 +342,20 @@ namespace InventaSketch.AddIn
             catch (Exception ex) { Log.Error("Automation.MuteCheck", ex); return false; }
         }
 
+        /// <summary>Sets the check limits in display units; two empty bounds restore the defaults.</summary>
+        public bool SetCheckThreshold(string key, string lower, string upper)
+        {
+            try { return _connect.SetCheckThresholdOf(key, lower, upper); }
+            catch (Exception ex) { Log.Error("Automation.SetCheckThreshold", ex); return false; }
+        }
+
+        /// <summary>The selected unit's equations and references as shown in the sources pane.</summary>
+        public string ValueSources(string shapeName)
+        {
+            try { return _connect.ValueSourcesOf(shapeName); }
+            catch (Exception ex) { Log.Error("Automation.ValueSources", ex); return ""; }
+        }
+
         /// <summary>Sets the preferred unit of a quantity kind ("pressure", "power" …) in the presentation; empty clears it.</summary>
         public bool SetUnitPreference(string kind, string unit)
         {

@@ -260,6 +260,7 @@ namespace InventaSketch.Engine
                 Accent = doc.Settings.Accent,
                 ColorBy = doc.Settings.ColorBy,
                 ValueLevel = ValueLevelId(doc.Settings.EffectiveValueLevel),
+                CheckThresholds = doc.Settings.CheckThresholds,
                 Changed = s.LastChanged.ToList(),
                 Dependents = s.LastDependents.ToList(),
             };
@@ -305,6 +306,7 @@ namespace InventaSketch.Engine
         {
             var size = r.PageWidth is double w && r.PageHeight is double h && w > 0 && h > 0 ? new Size2(w, h) : (Size2?)null;
             var doc = SketchDocument.Create(size, r.Title);
+            if (r.CheckThresholds is not null) doc = doc with { Settings = doc.Settings with { CheckThresholds = r.CheckThresholds } };
             var id = string.IsNullOrEmpty(r.Session) ? Ids.New("s") : r.Session!;
             var s = Sessions.Add(new EditorSession(id, Registry, doc, Language.Detect(r.Lang)));
             if (r.Json is not null) s.Reset(DocumentJson.Deserialize(r.Json));
@@ -2138,7 +2140,8 @@ namespace InventaSketch.Engine
         /// <summary>
         /// moveHandle: drags handle key of element id to the page point (x, y) – the element applies the handle's constraint
         /// and snaps the value; one undo step, returns the state. With preview=true the document stays unchanged and the
-        /// result is <c>{ handle }</c>: the handle as it would be after the move (snapped position and label), or null.
+        /// result has the handle as it would be after the move (snapped position and label), or null. For document-level
+        /// handles it also has the redrawn element as SVG in page coordinates.
         /// </summary>
         private object MoveHandleCore(EngineRequest r)
         {
@@ -2150,6 +2153,18 @@ namespace InventaSketch.Engine
             if (r.Preview == true)
             {
                 if (o.Locked || Registry.Type(o.Type) is null) return new { handle = (DragHandleInfo?)null };
+                if (Registry.Type(o.Type) is IDocumentHandles)
+                {
+                    var preview = DocumentHandles.Move(Registry, s.Doc, o.Id, key, at, s.Lang);
+                    var chart = preview.Get(o.Id);
+                    if (chart is null) return new { handle = (DragHandleInfo?)null };
+                    var previewContext = new RenderContext(preview, s.Lang, preview.Settings.Monochrome)
+                        { Continuations = s.Continuations, PageNames = s.PageNames }.For(Registry);
+                    var grip = Registry.DragHandles(chart, previewContext).FirstOrDefault(x => x.Key == key);
+                    if (grip is null) return new { handle = (DragHandleInfo?)null };
+                    var svg = SvgRenderer.RenderPrimitives(Registry.Render(chart, previewContext), new SvgOptions { Monochrome = preview.Settings.Monochrome });
+                    return new { handle = HandleInfo(grip, lang), svg };
+                }
                 var ctx = s.Context();
                 var moved = Registry.MoveHandle(o, key, at, ctx);
                 var h = Registry.DragHandles(moved, ctx).FirstOrDefault(x => x.Key == key);
@@ -2391,6 +2406,10 @@ namespace InventaSketch.Engine
                 // Calc 6 settings of the slide model (muted checks, preferred units) come along as well.
                 if (src.Settings.MutedChecks is { Count: > 0 } || src.Settings.UnitPreferences is { Count: > 0 })
                     d = d with { Settings = d.Settings with { MutedChecks = src.Settings.MutedChecks ?? d.Settings.MutedChecks, UnitPreferences = src.Settings.UnitPreferences ?? d.Settings.UnitPreferences } };
+                // Presentation properties, including an explicit reset, take precedence over individual slide payloads.
+                var limits = r.CheckThresholds ?? d.Settings.CheckThresholds ?? src.Settings.CheckThresholds;
+                if (!ChangeSet.SameLimits(limits, d.Settings.CheckThresholds))
+                    d = d with { Settings = d.Settings with { CheckThresholds = limits } };
                 return d;
             });
             if (r.Add != false) s.Select(objs.Select(o => o.Id));
@@ -2405,6 +2424,10 @@ namespace InventaSketch.Engine
     /// </summary>
     public static class ChangeSet
     {
+        internal static bool SameLimits(IReadOnlyDictionary<string, CheckRange>? a, IReadOnlyDictionary<string, CheckRange>? b)
+            => ReferenceEquals(a, b) || (a is not null && b is not null && a.Count == b.Count
+                && a.All(p => b.TryGetValue(p.Key, out var other) && p.Value == other));
+
         public sealed class Result
         {
             public List<string> Changed { get; } = new();
@@ -2424,6 +2447,9 @@ namespace InventaSketch.Engine
             if (before.Settings.LineGroup != after.Settings.LineGroup || before.Settings.Accent != after.Settings.Accent) changed.UnionWith(after.Objects.Keys);
             // And the colour mode by medium.
             if (before.Settings.ColorBy != after.Settings.ColorBy) changed.UnionWith(after.Objects.Keys);
+            // Each host drawing embeds the check limits. Update tracked units on edit, undo and redo.
+            if (!SameLimits(before.Settings.CheckThresholds, after.Settings.CheckThresholds))
+                changed.UnionWith(after.Objects.Keys);
             // A new plan scale changes the rendering of every object that uses it.
             if (before.Settings.PlanScale != after.Settings.PlanScale)
                 foreach (var o in after.Objects.Values)
@@ -2440,6 +2466,7 @@ namespace InventaSketch.Engine
         /// </summary>
         public static List<string> DependentsOf(Registry registry, SketchDocument before, SketchDocument after, IReadOnlyCollection<string> touched, Lang lang)
         {
+            if (touched.Count == 0) return new List<string>();
             var seen = new HashSet<string>(touched, StringComparer.Ordinal);
             var found = new HashSet<string>(StringComparer.Ordinal);
             foreach (var doc in new[] { before, after })
@@ -2452,6 +2479,21 @@ namespace InventaSketch.Engine
                     if (o is null || type is null) continue;
                     foreach (var dep in type.Dependents(o, ctx))
                         if (after.Objects.ContainsKey(dep) && !seen.Contains(dep)) found.Add(dep);
+                }
+                // A chart may read a neighbour's value through its source, or a wire that determines its circuit.
+                // Test the old and new network so that cutting or deleting a connection also updates the chart.
+                var affectedSources = new Dictionary<string, bool>(StringComparer.Ordinal);
+                foreach (var chart in doc.Objects.Values)
+                {
+                    if (chart.Type != Characteristics.ChartTypeId || seen.Contains(chart.Id) || found.Contains(chart.Id) ||
+                        !after.Objects.ContainsKey(chart.Id) || !Characteristics.TryParseLink(Characteristics.LinkOf(chart), out var source, out _)) continue;
+                    if (!affectedSources.TryGetValue(source, out var affected))
+                    {
+                        affected = seen.Contains(source) || ValueSolver.ScopeOf(doc, registry, new[] { source }, lang).Any(o => seen.Contains(o.Id)) ||
+                            Connectivity.Connected(registry, doc, source, ConnectKind.Net, ctx).Any(seen.Contains);
+                        affectedSources[source] = affected;
+                    }
+                    if (affected) found.Add(chart.Id);
                 }
             }
             // Parts lists follow every added, changed or removed part.

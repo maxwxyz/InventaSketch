@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using InventaSketch.Core;
 using Xunit;
 
@@ -79,6 +80,69 @@ namespace InventaSketch.Engine.Tests
             Assert.Equal(50 / 3600.0, t.Get("p", "Vdot")!.Value!.Value, 9);
             Assert.Equal(30, t.Get("p", "H")!.Value!.Value, 9);
             Assert.Equal(50, Set(after, chart).Point("op")!.X, 9);
+        }
+
+        [Fact]
+        public void PumpChartFollowsPipeFlowAndConnectionChangesThroughUndoAndRedo()
+        {
+            var pump = Make("process.pump.centrifugal", "p").WithParam("curveQmax", "100 m³/h").WithParam("curveH0", "40 m");
+            var pipe = Make("process.line", "pipe").WithParam("flowRate", "50 m³/h") with
+            {
+                Points = new[] { new Vec2(70, 60), new Vec2(90, 60) },
+                Attach = new Attachment?[] { new Attachment("p", 0, 0) { AnchorId = "D" }, null },
+            };
+            var doc = RunAction(Doc(pump, pipe, Make("process.pump.centrifugal", "other", 220)), "p", "values.chart=pump");
+            var chart = doc.Objects.Values.Single(o => o.Type == Characteristics.ChartTypeId).Id;
+            doc = RunAction(doc, "other", "values.chart=pump");
+            var unrelated = doc.Objects.Values.Single(o => o.Type == Characteristics.ChartTypeId && o.Id != chart).Id;
+            var api = new EngineApi(Reg);
+            var session = EngineApiTests.Call(api, "openDocument", new { json = DocumentJson.Serialize(doc) }).GetProperty("session").GetString()!;
+            void Check(JsonElement state, double flow)
+            {
+                var dependents = state.GetProperty("dependents").EnumerateArray().Select(x => x.GetString()).ToList();
+                Assert.Contains(chart, dependents);
+                Assert.DoesNotContain(unrelated, dependents);
+                Assert.DoesNotContain(chart, state.GetProperty("changed").EnumerateArray().Select(x => x.GetString()));
+                Assert.Equal(flow, Set(api.Sessions.Get(session).Doc, chart).Point("op")!.X, 8);
+            }
+            Assert.Equal(50, Set(doc, chart).Point("op")!.X, 8);
+            Check(EngineApiTests.Call(api, "setParam", new { session, ids = new[] { "pipe" }, key = "flowRate", value = "35 m³/h" }), 35);
+            Check(EngineApiTests.Call(api, "undo", new { session }), 50);
+            Check(EngineApiTests.Call(api, "redo", new { session }), 35);
+            // Without the pipe's flow the chart uses its default 0.7 times the maximum flow.
+            Check(EngineApiTests.Call(api, "delete", new { session, ids = new[] { "pipe" } }), 70);
+            Check(EngineApiTests.Call(api, "undo", new { session }), 35);
+        }
+
+        [Fact]
+        public void OperatingPointPreviewDrawsTheCommittedChartWithoutEditingTheSession()
+        {
+            var (doc, chart) = PumpWithChart();
+            var api = new EngineApi(Reg);
+            var session = EngineApiTests.Call(api, "openDocument", new { json = DocumentJson.Serialize(doc) }).GetProperty("session").GetString()!;
+            var editor = api.Sessions.Get(session);
+            var before = editor.Doc;
+            var revision = editor.Revision;
+            var owner = before.Get(chart)!;
+            var ctx = editor.Context();
+            var grip = Reg.DragHandles(owner, ctx).Single(h => h.Key == "op.op");
+            var x = Reg.PageAnchors(owner, ctx).Single(a => a.Id == "s1.21").P.X;
+            var preview = EngineApiTests.Call(api, "moveHandle", new { session, id = chart, key = grip.Key, x, y = grip.Position.Y, preview = true });
+            var svg = preview.GetProperty("svg").GetString();
+            Assert.NotEqual(SvgRenderer.RenderPrimitives(Reg.Render(owner, ctx)), svg);
+            Assert.NotEqual(grip.Position.X, preview.GetProperty("handle").GetProperty("x").GetDouble());
+            Assert.Same(before, editor.Doc);
+            Assert.Equal(revision, editor.Revision);
+            Assert.False(editor.History.CanUndo);
+
+            EngineApiTests.Call(api, "moveHandle", new { session, id = chart, key = grip.Key, x, y = grip.Position.Y });
+            Assert.Equal(50, Set(editor.Doc, chart).Point("op")!.X, 8);
+            Assert.Equal(svg, SvgRenderer.RenderPrimitives(Reg.Render(editor.Doc.Get(chart)!, editor.Context())));
+            Assert.Equal(revision + 1, editor.Revision);
+            EngineApiTests.Call(api, "undo", new { session });
+            Assert.Same(before, editor.Doc);
+            EngineApiTests.Call(api, "redo", new { session });
+            Assert.Equal(50, Set(editor.Doc, chart).Point("op")!.X, 8);
         }
 
         [Fact]

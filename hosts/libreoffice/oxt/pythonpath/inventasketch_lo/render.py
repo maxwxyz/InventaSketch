@@ -241,12 +241,13 @@ def doc_property_names(doc):
 
 def store_unit(doc, shape, unit):
     """Name, attributes and document mirror of a drawn unit."""
-    shape.Name = metadata.unit_name(unit["type"], unit["id"])
+    key = unit.get("mirrorId") or unit["id"]
+    shape.Name = metadata.unit_name(unit["type"], unit["id"], key)
     bounds = metadata.bounds_json(bounds_pt(shape))
     write_attributes(shape, {metadata.ATTR_ID: unit["id"], metadata.ATTR_TYPE: unit["type"],
                              metadata.ATTR_MODEL: unit["payload"], metadata.ATTR_BOUNDS: bounds})
-    set_doc_property(doc, metadata.model_property(unit["id"]), unit["payload"])
-    set_doc_property(doc, metadata.bounds_property(unit["id"]), bounds)
+    set_doc_property(doc, metadata.model_property(key), unit["payload"])
+    set_doc_property(doc, metadata.bounds_property(key), bounds)
 
 
 def read_unit(doc, shape):
@@ -260,8 +261,9 @@ def read_unit(doc, shape):
     bounds = read_attribute(shape, metadata.ATTR_BOUNDS)
     source = "attributes"
     if not payload:
-        payload = metadata.join_chunks(lambda n: get_doc_property(doc, n), metadata.model_property(unit_id))
-        bounds = get_doc_property(doc, metadata.bounds_property(unit_id))
+        key = (metadata.mirror_key(shape.Name) if parsed else None) or unit_id
+        payload = metadata.join_chunks(lambda n: get_doc_property(doc, n), metadata.model_property(key))
+        bounds = get_doc_property(doc, metadata.bounds_property(key))
         source = "document"
     if not payload:
         return None

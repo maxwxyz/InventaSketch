@@ -21,6 +21,15 @@ class Metadata(unittest.TestCase):
         for name in (None, "", "Rectangle 1", "ISK:", "ISK:typeonly", "ISK:t:bad id", "isk:t:id"):
             self.assertIsNone(metadata.parse_name(name), name)
 
+    def test_copied_shape_keeps_engine_id_and_uses_its_own_mirror(self):
+        uid, alias = "r1", "m00112233445566778899aabbccddeeff"
+        copied = metadata.unit_name("elec.resistor", uid, alias)
+        self.assertEqual(copied, "ISK:elec.resistor:r1@" + alias)
+        self.assertEqual(metadata.parse_name(copied), ("elec.resistor", uid))
+        self.assertEqual(metadata.mirror_key(copied), alias)
+        self.assertEqual(metadata.mirror_key(metadata.unit_name("elec.resistor", uid)), uid)
+        self.assertIsNone(metadata.mirror_key("ISK:elec.resistor:r1@broken"))
+
     def test_chunks(self):
         value = "isk1:" + "A" * 25
         parts = metadata.split_value(value, chunk=10)

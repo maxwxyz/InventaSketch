@@ -69,6 +69,7 @@ namespace InventaSketch.AddIn.OnSlide
         private static readonly Color Amber = Color.FromArgb(176, 96, 0);
 
         private readonly Lang _lang;
+        internal const string ReferencesCommand = "\u0001limitsAndSources";
         private readonly ValueCardActions _actions;
         private readonly Font _font;
         private readonly Font _symbolFont;
@@ -146,6 +147,8 @@ namespace InventaSketch.AddIn.OnSlide
             _calc = new LinkLabel { Text = T("Calculator …", "Rechner …"), AutoSize = true, Margin = new Padding(0, 3, _em, 0), LinkBehavior = LinkBehavior.HoverUnderline };
             _label = new CheckBox { Text = T("Show on drawing", "Auf der Zeichnung zeigen"), AutoSize = true, Margin = Padding.Empty };
             var sheet = new LinkLabel { Text = T("Calculation sheet …", "Rechenblatt …"), AutoSize = true, Margin = new Padding(0, 3, _em, 0), LinkBehavior = LinkBehavior.HoverUnderline };
+            var references = new LinkLabel { Text = T("Check limits and sources …", "Prüfgrenzen und Quellen …"), AutoSize = true, LinkBehavior = LinkBehavior.HoverUnderline };
+            references.LinkClicked += (_, _) => { _calculator = ReferencesCommand; Dismiss("limits and sources"); };
             foot.Controls.Add(_calc);
             foot.Controls.Add(sheet);
             foot.Controls.Add(_label);
@@ -155,6 +158,7 @@ namespace InventaSketch.AddIn.OnSlide
             outer.Controls.Add(_conflicts);
             outer.Controls.Add(_checks);
             outer.Controls.Add(foot);
+            outer.Controls.Add(references);
             Controls.Add(outer);
             _tips.SetToolTip(_calc, T("Opens the calculator with units, starting from the selected value", "Öffnet den Rechner mit Einheiten mit dem gewählten Wert"));
             _tips.SetToolTip(_label, T("A label with the values below the element (part \"Values\"); it is printed and exported", "Eine Beschriftung mit den Werten unter dem Element (Teil „Werte“); sie wird gedruckt und exportiert"));

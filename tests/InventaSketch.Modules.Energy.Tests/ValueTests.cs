@@ -204,6 +204,10 @@ namespace InventaSketch.Modules.Energy.Tests
             Assert.Contains(checks, f => f.CheckId == "pv.mpp.min");
             // 6 · 430 Wp = 2.58 kWp on the default 10 kW inverter: DC/AC ratio 0.26.
             Assert.Contains(checks, f => f.CheckId == "pv.dcac" && f.Severity == CheckSeverity.Info);
+            var limit = CheckLimitSpec.For(new[] { r.Type("energy.conv.inverter")! }).Single(s => s.Key == "pv.dcac");
+            var custom = Checks(r, doc with { Settings = doc.Settings.WithCheckLimit(limit, 0.2, null) });
+            Assert.DoesNotContain(custom, f => f.CheckId == "pv.dcac");
+            Assert.Contains(custom, f => f.CheckId == "pv.mpp.min");
         }
 
         // ------------------------------------------------------------------ other elements

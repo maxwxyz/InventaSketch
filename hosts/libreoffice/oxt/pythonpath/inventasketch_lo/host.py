@@ -145,7 +145,7 @@ def _draw_units(doc, page, plan):
     return drawn
 
 
-def _place(doc, page, plan, zorders, drop):
+def _place(doc, page, plan, zorders, drop, keys):
     """Draws the plan units, puts units that keep their id back at their z-position and removes the document mirror of
     the units in ``drop`` that were not drawn again. Returns (drawn shapes, unit id -> shape)."""
     drawn = _draw_units(doc, page, plan)
@@ -162,12 +162,13 @@ def _place(doc, page, plan, zorders, drop):
                 pass
     for uid in drop:
         if uid not in by_id:
-            render.remove_doc_property(doc, metadata.model_property(uid))
-            render.remove_doc_property(doc, metadata.bounds_property(uid))
+            key = keys.get(uid, uid)
+            render.remove_doc_property(doc, metadata.model_property(key))
+            render.remove_doc_property(doc, metadata.bounds_property(key))
     return drawn, by_id
 
 
-def _drawn_units_action(doc, page, plan, zorders, restore, drop, title):
+def _drawn_units_action(doc, page, plan, zorders, restore, drop, keys, title):
     """Undo action for the units drawn in one step. LibreOffice records removing shapes and nothing for shapes added
     through the API, so the step's own undo removes the drawn units (and gives the replaced units their document mirror
     back) before LibreOffice restores the removed shapes; redo draws them again from the same plan."""
@@ -185,17 +186,18 @@ def _drawn_units_action(doc, page, plan, zorders, restore, drop, title):
                 if parsed and parsed[1] in ids:
                     page.remove(page.getByIndex(i))
             for uid in ids | set(restore):
+                key = keys.get(uid, uid)
                 if uid in restore:
                     payload, bounds = restore[uid]
-                    render.set_doc_property(doc, metadata.model_property(uid), payload)
+                    render.set_doc_property(doc, metadata.model_property(key), payload)
                     if bounds:
-                        render.set_doc_property(doc, metadata.bounds_property(uid), bounds)
+                        render.set_doc_property(doc, metadata.bounds_property(key), bounds)
                 else:
-                    render.remove_doc_property(doc, metadata.model_property(uid))
-                    render.remove_doc_property(doc, metadata.bounds_property(uid))
+                    render.remove_doc_property(doc, metadata.model_property(key))
+                    render.remove_doc_property(doc, metadata.bounds_property(key))
 
         def redo(self):
-            _place(doc, page, plan, zorders, drop)
+            _place(doc, page, plan, zorders, drop, keys)
     return _DrawnUnits()
 
 
@@ -205,7 +207,11 @@ def _draw_step(doc, page, plan, title, remove=(), restore=None, drop=()):
     (payload, bounds JSON) of the removed units (their document mirror after undo). Returns (drawn, unit id -> shape)."""
     with _UndoStep(doc, title) as step:
         zorders = {}
+        keys = {}
+        if remove:
+            _separate_mirrors(doc, {uid for uid, _ in remove})
         for uid, shape in remove:
+            keys[uid] = metadata.mirror_key(shape.Name) or uid
             try:
                 zorders[uid] = shape.ZOrder
             except Exception:
@@ -214,11 +220,15 @@ def _draw_step(doc, page, plan, title, remove=(), restore=None, drop=()):
                 page.remove(shape)
             except Exception as ex:
                 log("remove unit %s: %s" % (uid, ex))
-        drawn, by_id = _place(doc, page, plan, zorders, drop)
+        for unit in plan.get("units") or []:
+            uid = unit["id"]
+            if uid in keys and keys[uid] != uid:
+                unit["mirrorId"] = keys[uid]
+        drawn, by_id = _place(doc, page, plan, zorders, drop, keys)
         if step.manager is not None:
             try:
                 step.manager.addUndoAction(_drawn_units_action(doc, page, plan, zorders, restore or {}, set(drop),
-                                                               title))
+                                                               keys, title))
             except Exception as ex:
                 log("undo action not recorded: %s" % ex)
     return drawn, by_id
@@ -406,6 +416,7 @@ class PageSession:
         self.units = others + chosen
         if state is None:
             self.state = self.call("state")
+            self._apply_settings()
             return
         groups = {o["id"]: o.get("groupId") for o in state["objects"]}
         for entry in self.units:
@@ -438,10 +449,18 @@ class PageSession:
         try:
             muted = render.get_doc_property(self.doc, drawing.MUTED_PROPERTY)
             units = render.get_doc_property(self.doc, drawing.UNITS_PROPERTY)
+            limits = read_limits(self.doc)
         except Exception as ex:
             log("document settings not readable: %s" % ex)
             return
-        for method, params in drawing.settings_calls(muted, units):
+        calls = drawing.settings_calls(muted, units, limits)
+        if limits:
+            # A reset in this document takes precedence over thresholds embedded in older unit payloads.
+            saved = drawing.limit_map(limits)
+            for row in self.call("checkLimits"):
+                if row.get("custom") and row["key"] not in saved:
+                    calls.append(("setCheckThreshold", {"key": row["key"]}))
+        for method, params in calls:
             try:
                 self.call(method, params)
             except Exception as ex:
@@ -932,7 +951,8 @@ def element_values(engine, controller):
         out = {"name": info.get("typeName") or obj.get("type") or "", "id": first, "level": level,
                "hasValues": bool(obj.get("hasValues")), "values": None, "explained": {}, "checks": [],
                "showValues": values.shows_values_switch(info.get("params")), "muted": muted_checks(doc),
-               "units": unit_preferences(doc)}
+               "units": unit_preferences(doc), "limits": ps.call("checkLimits", {"ids": [first], "lang": lang}),
+               "sources": []}
         if not out["hasValues"]:
             return out
         result = ps.call("values", {"id": first, "lang": lang, "digits": digits})
@@ -946,6 +966,7 @@ def element_values(engine, controller):
                 except Exception as ex:
                     log("explain %s: %s" % (v["key"], ex))
         out["checks"] = _quiet(lambda: ps.call("checks", {"ids": [first], "lang": lang}) or [], [])
+        out["sources"] = ps.call("valueSources", {"ids": [first], "lang": lang})
     return out
 
 
@@ -988,6 +1009,54 @@ def _store(doc, name, value):
         render.set_doc_property(doc, name, value)
     else:
         render.remove_doc_property(doc, name)
+
+
+def read_limits(doc):
+    key = drawing.LIMITS_PROPERTY
+    return metadata.join_chunks(lambda name: render.get_doc_property(doc, name), key) or ""
+
+
+def set_check_threshold(engine, controller, key, lower=None, upper=None):
+    """Validate with the shared engine, then store the drawing-wide range with a native undo action."""
+    import unohelper
+    from com.sun.star.document import XUndoAction
+
+    def number(raw):
+        return float(str(raw).strip().replace(",", ".")) if raw is not None and str(raw).strip() else None
+
+    doc = controller.getModel()
+    before = read_limits(doc)
+    with PageSession(engine, controller) as ps:
+        baseline = before
+        if not baseline:
+            for existing in ps.call("checkLimits"):
+                if existing.get("custom"):
+                    baseline = drawing.with_limit(baseline, existing)
+        ps.call("setCheckThreshold", {"key": key, "lower": number(lower), "upper": number(upper)})
+        rows = ps.call("checkLimits", {"lang": i18n.language()})
+        after = drawing.with_limit(baseline, next(row for row in rows if row["key"] == key))
+    if drawing.limit_map(baseline) == drawing.limit_map(after):
+        return
+    title = i18n.text("checkLimits")
+
+    class ThresholdEdit(unohelper.Base, XUndoAction):
+        Title = title
+
+        def undo(self):
+            _store(doc, drawing.LIMITS_PROPERTY, before)
+
+        def redo(self):
+            _store(doc, drawing.LIMITS_PROPERTY, after)
+
+    with _UndoStep(doc, title) as step:
+        _store(doc, drawing.LIMITS_PROPERTY, after)
+        if step.manager is not None:
+            try:
+                step.manager.addUndoAction(ThresholdEdit())
+            except Exception:
+                _store(doc, drawing.LIMITS_PROPERTY, before)
+                raise
+    doc.setModified(True)
 
 
 def mute_check(doc, check_id, mute=True):
@@ -1626,9 +1695,7 @@ def go_to(controller, page_number, shape=None):
         _select(controller, [shape])
 
 
-def cleanup_properties(doc):
-    """Removes document mirror properties of units that are on no page any more (deleted units)."""
-    alive = set()
+def _document_shapes(doc):
     pages = doc.getDrawPages() if hasattr(doc, "getDrawPages") else None
     if pages is None and hasattr(doc, "getSheets"):
         sheets = doc.getSheets()
@@ -1637,9 +1704,38 @@ def cleanup_properties(doc):
         pages = [pages.getByIndex(i) for i in range(pages.getCount())]
     for page in pages or []:
         for i in range(page.getCount()):
-            parsed = metadata.parse_name(page.getByIndex(i).Name)
-            if parsed:
-                alive.add(parsed[1])
+            yield page.getByIndex(i)
+
+
+def _separate_mirrors(doc, ids):
+    """Copied slides retain their object ids. Give each occurrence its own model property before changing one."""
+    import uuid
+    owners = {}
+    for shape in _document_shapes(doc):
+        parsed = metadata.parse_name(shape.Name)
+        if parsed and parsed[1] in ids:
+            owners.setdefault(metadata.mirror_key(shape.Name), []).append((parsed, shape))
+    for key, copies in owners.items():
+        if len(copies) == 1:
+            continue
+        old_model = metadata.join_chunks(lambda n: render.get_doc_property(doc, n), metadata.model_property(key))
+        old_bounds = render.get_doc_property(doc, metadata.bounds_property(key))
+        for i, ((unit_type, uid), shape) in enumerate(copies):
+            model = render.read_attribute(shape, metadata.ATTR_MODEL) or old_model
+            if not model:
+                continue
+            bounds = render.read_attribute(shape, metadata.ATTR_BOUNDS) or old_bounds
+            new_key = "m" + uuid.uuid4().hex if i else key
+            render.set_doc_property(doc, metadata.model_property(new_key), model)
+            if bounds:
+                render.set_doc_property(doc, metadata.bounds_property(new_key), bounds)
+            if i:
+                shape.Name = metadata.unit_name(unit_type, uid, new_key)
+
+
+def cleanup_properties(doc):
+    """Removes document mirror properties of units that are on no page any more (deleted units)."""
+    alive = {metadata.mirror_key(shape.Name) for shape in _document_shapes(doc)}
     removed = metadata.orphaned_properties(render.doc_property_names(doc), alive)
     props = doc.getDocumentProperties().getUserDefinedProperties()
     for name in removed:

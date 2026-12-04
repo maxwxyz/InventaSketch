@@ -207,6 +207,27 @@ namespace InventaSketch.Core
         /// <summary>Plausibility checks the user muted for this drawing (check ids such as "elec.r.power"; Calc 6). Null: none.</summary>
         public IReadOnlyList<string>? MutedChecks { get; init; }
 
+        /// <summary>User limits for plausibility checks, keyed by the module's rule or line profile.</summary>
+        public IReadOnlyDictionary<string, CheckRange>? CheckThresholds { get; init; }
+
+        public DocumentSettings WithCheckLimit(CheckLimitSpec spec, double? min, double? max)
+        {
+            if (!spec.Accepts(min, max)) throw new ArgumentException("Invalid check limits / Ungültige Prüfgrenzen.");
+            var range = new CheckRange(min == spec.Min ? null : min, max == spec.Max ? null : max);
+            var map = (CheckThresholds ?? new Dictionary<string, CheckRange>()).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+            if (range.Min is null && range.Max is null)
+            {
+                if (!map.Remove(spec.Key)) return this;
+            }
+            else
+            {
+                if (map.TryGetValue(spec.Key, out var previous) && previous == range) return this;
+                map[spec.Key] = range;
+            }
+            // An explicit reset is authoritative when a host later imports an older embedded drawing.
+            return this with { CheckThresholds = map };
+        }
+
         /// <summary>
         /// Preferred display unit per quantity kind id ("pressure" → "MPa", "rotationalSpeed" → "s⁻¹", "energy" → "MJ"; Calc 6).
         /// Null: each value's own display unit.

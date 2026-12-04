@@ -1,7 +1,11 @@
 using System.Collections.Generic;
+using System.Linq;
 
 namespace InventaSketch.Core
 {
+    /// <summary>One equation available for the selection with its localized name, symbols and bibliographic reference.</summary>
+    public sealed record RelationCitation(string Id, string Name, string Formula, string Source, string Citation);
+
     /// <summary>
     /// The sources the value relations and checks cite ("S7", section 9 of docs/en/design/engineering-calculations.md):
     /// standards by number and title, textbooks by author and title. Generated from that section (EN and DE); keep both in
@@ -68,5 +72,19 @@ namespace InventaSketch.Core
 
         /// <summary>All ids in order (S1, S2 ...).</summary>
         public static IEnumerable<string> Ids => Entries.Keys;
+
+        public static IReadOnlyList<RelationCitation> For(ValueTable table, IEnumerable<string> ids, Lang lang)
+        {
+            var indices = new SortedSet<int>();
+            foreach (var id in ids)
+                if (table.RelationsByObject.TryGetValue(id, out var relations)) indices.UnionWith(relations);
+            return indices.Select(i =>
+            {
+                var bound = table.Relations[i];
+                var relation = bound.Relation;
+                return new RelationCitation(relation.Id, relation.Name.Get(lang), table.Formula(bound, lang),
+                    relation.Source ?? "", Get(relation.Source)?.Get(lang) ?? "");
+            }).Distinct().OrderBy(c => c.Name, System.StringComparer.Ordinal).ThenBy(c => c.Id, System.StringComparer.Ordinal).ToList();
+        }
     }
 }

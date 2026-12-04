@@ -40,6 +40,43 @@ namespace InventaSketch.Engine
             _methods["calcSheet"] = CalcSheetCore;
             _methods["muteCheck"] = MuteCheckCore;
             _methods["setUnitPreference"] = SetUnitPreferenceCore;
+            _methods["checkLimits"] = CheckLimitsCore;
+            _methods["setCheckThreshold"] = SetCheckThresholdCore;
+            _methods["valueSources"] = ValueSourcesCore;
+        }
+
+        private object CheckLimitsCore(EngineRequest r)
+        {
+            var session = S(r);
+            var ids = ValueIds(r);
+            var types = ids is null ? Registry.Types : ids.Select(id => session.Doc.Get(id))
+                .OfType<SketchObject>().Select(o => Registry.Type(o.Type)).OfType<ObjectType>();
+            return CheckLimitSpec.For(types).Select(spec =>
+            {
+                var settings = session.Doc.Settings;
+                var range = spec.Effective(settings);
+                return new { spec.Key, name = spec.Name.Get(LangOf(r, session)), spec.Unit, range.Min, range.Max,
+                    defaultMin = spec.Min, defaultMax = spec.Max, spec.HasLower, spec.HasUpper, spec.Ceiling,
+                    custom = settings.CheckThresholds?.ContainsKey(spec.Key) == true };
+            }).ToList();
+        }
+
+        private object SetCheckThresholdCore(EngineRequest r)
+        {
+            var session = S(r);
+            var spec = CheckLimitSpec.For(Registry.Types).FirstOrDefault(s => s.Key == r.Key)
+                ?? throw new ArgumentException($"Unknown check limit / Unbekannte Prüfgrenze: {r.Key}");
+            var settings = session.Doc.Settings.WithCheckLimit(spec, r.Lower, r.Upper);
+            if (settings != session.Doc.Settings)
+                session.Apply("Check limits", d => d with { Settings = settings });
+            return new { state = StateOf(session, r) };
+        }
+
+        private object ValueSourcesCore(EngineRequest r)
+        {
+            var session = S(r);
+            var table = SolveValues(session, r);
+            return ValueSources.For(table, ValueIds(r) ?? session.Page.Order.ToList(), LangOf(r, session));
         }
 
         /// <summary>

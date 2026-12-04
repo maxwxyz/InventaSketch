@@ -1030,23 +1030,26 @@ namespace InventaSketch.Modules.BuildingServices
 
         private static bool Heating(SketchObject pipe) => pipe.Str("medium", "cold") is "flow" or "return";
 
+        private static readonly CheckLimitSpec HeatingVelocity = new("heat.velocity.heating", T("Heating pipe velocity", "Strömungsgeschwindigkeit im Heizungsrohr"), "m/s", 0.3, 1);
+        private static readonly CheckLimitSpec WaterPipeVelocity = new("heat.velocity.water", T("Water pipe velocity", "Strömungsgeschwindigkeit im Wasserrohr"), "m/s", null, 2);
+        private static readonly CheckLimitSpec DuctVelocity = new("air.velocity", T("Duct air velocity", "Luftgeschwindigkeit im Kanal"), "m/s", 2, 4);
+
         /// <summary>heat.velocity: heating pipes outside 0.3–1.0 m/s, water pipes above 2 m/s (textbook values [S30]).</summary>
         private static ValueCheck WaterVelocity() => new(
             "heat.velocity", CheckSeverity.Hint,
-            T("The flow velocity is outside the usual range (heating distribution 0.3–1.0 m/s, water pipes up to 2 m/s). Check the inner diameter.",
-              "Die Strömungsgeschwindigkeit liegt außerhalb des üblichen Bereichs (Heizungsverteilung 0,3–1,0 m/s, Wasserleitungen bis 2 m/s). Innendurchmesser prüfen."),
-            "heating: v ∉ [0.3, 1.0] m/s; water: v > 2 m/s",
-            c => c["v"] is double v && (Heating(c.Object) ? v < 0.3 * (1 - Rel) || v > 1.0 * (1 + Rel) : v > 2.0 * (1 + Rel)))
-        { Source = "S30" };
+            T("The flow velocity is outside the configured range for this pipe. Check the inner diameter.",
+              "Die Strömungsgeschwindigkeit liegt außerhalb des für dieses Rohr eingestellten Bereichs. Innendurchmesser prüfen."),
+            "v_min,heating ≤ v ≤ v_max,heating | v_water ≤ v_max,water",
+            c => c["v"] is double v && (Heating(c.Object) ? HeatingVelocity : WaterPipeVelocity).Effective(c.Context.Doc.Settings).Outside(v, Rel))
+        { Source = "S30", Limits = new[] { HeatingVelocity, WaterPipeVelocity } };
 
         /// <summary>air.velocity: duct velocity outside 2–4 m/s (residential, textbook [S30]).</summary>
         private static ValueCheck AirVelocity() => new(
             "air.velocity", CheckSeverity.Hint,
-            T("The air velocity is outside the usual residential range of 2–4 m/s. Check the duct size.",
-              "Die Luftgeschwindigkeit liegt außerhalb des im Wohnbau üblichen Bereichs von 2–4 m/s. Kanalgröße prüfen."),
-            "v ∉ [2, 4] m/s",
-            c => c["v"] is double v && (v < 2 * (1 - Rel) || v > 4 * (1 + Rel)))
-        { Source = "S30" };
+            T("The air velocity is outside the configured range. Check the duct size.",
+              "Die Luftgeschwindigkeit liegt außerhalb des eingestellten Bereichs. Kanalgröße prüfen."),
+            "v_min ≤ v ≤ v_max", c => c["v"] is double v && DuctVelocity.Effective(c.Context.Doc.Settings).Outside(v, Rel))
+        { Source = "S30", Limits = new[] { DuctVelocity } };
 
         /// <summary>heat.cop.carnot: COP above the Carnot limit T_F/(T_F − T_Q) in kelvin (impossible) [S29].</summary>
         private static ValueCheck Carnot() => new(
@@ -1087,8 +1090,7 @@ namespace InventaSketch.Modules.BuildingServices
             c => c["H"] is double h && c["Hreq"] is double need && need > 0 && h < need * (1 - Rel))
         { Source = "S28" };
 
-        /// <summary>Share of the index circuit below which a parallel circuit counts as unbalanced (InventaSketch choice).</summary>
-        internal const double BalanceShare = 0.25;
+        private static readonly CheckLimitSpec BalanceLimit = new("heat.circuit.balance", T("Maximum difference between circuit losses", "Maximale Abweichung der Kreisdruckverluste"), "%", null, 25) { Ceiling = 100 };
 
         /// <summary>
         /// heat.circuit.balance: the circuits through the pump's consumers (radiators, floor loops, cylinder coils) differ by more
@@ -1096,11 +1098,11 @@ namespace InventaSketch.Modules.BuildingServices
         /// </summary>
         private static ValueCheck CircuitBalance() => new(
             "heat.circuit.balance", CheckSeverity.Hint,
-            T("The circuits through this pump's consumers have very different pressure drops (one is more than 25 % below the index circuit). Balance them hydraulically: preset the valves of the shorter circuits.",
-              "Die Kreise über die Verbraucher dieser Pumpe haben sehr unterschiedliche Druckverluste (einer liegt mehr als 25 % unter dem ungünstigsten Kreis). Hydraulisch abgleichen: Ventile der kürzeren Kreise voreinstellen."),
-            "min ΣΔp(consumer) < 75 % · max ΣΔp(consumer)",
-            c => BsCircuits.Unbalanced(c.Context.Doc, c.Object, c.Table, BalanceShare))
-        { Source = "S30" };
+            T("The difference between the smallest and largest consumer pressure drop exceeds the configured share of the largest drop. Check the hydraulic balance.",
+              "Die Differenz zwischen dem kleinsten und größten Druckverlust der Verbraucherkreise überschreitet den eingestellten Anteil am größten Druckverlust. Hydraulischen Abgleich prüfen."),
+            "(ΣΔp_max − ΣΔp_min) / ΣΔp_max ≤ δ_max",
+            c => BalanceLimit.Effective(c.Context.Doc.Settings).Max is double percent && BsCircuits.Unbalanced(c.Context.Doc, c.Object, c.Table, percent / 100))
+        { Source = "S30", Limits = new[] { BalanceLimit } };
 
         internal static readonly HashSet<string> Consumers = new(StringComparer.Ordinal) { "bs.heat.radiator", "bs.heat.floorloop" };
 

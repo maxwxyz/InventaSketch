@@ -431,6 +431,16 @@ class Panel(unohelper.Base, XUIElement, XToolPanel, XSidebarPanel, XComponent):
             self._add("chk%d" % i, "FixedText", Label="", MultiLine=True)
             self._button("mute%d" % i, lambda i=i: self._mute(i), Label=t("valMute"), HelpText=t("valMuteTip"))
         self._add("checks", "FixedText", Label="", MultiLine=True)
+        self._add("limitTitle", "FixedText", Label=t("checkLimits"), FontWeight=150.0)
+        rules = self._add("limitRule", "ListBox", Dropdown=True)
+        rules.addItemListener(_Listener(lambda e: self._change_limit_rule()))
+        for side, label in (("lower", "limitMin"), ("upper", "limitMax")):
+            self._add(side + "Title", "FixedText", Label=t(label))
+            self._add(side, "Edit", Text="")
+        self._button("limitApply", lambda: self._save_limit(False), Label=t("limitApply"))
+        self._button("limitReset", lambda: self._save_limit(True), Label=t("limitReset"))
+        self._add("sourceTitle", "FixedText", Label=t("sourcesTitle"), FontWeight=150.0)
+        self._add("sourceText", "Edit", MultiLine=True, ReadOnly=True, VScroll=True)
         self._button("unmute", lambda: self._run("muteCheck", {"mute": "0"}), Label="")
         self._add("unitsLabel", "FixedText", Label=t("valUnitsTitle"), HelpText=t("valUnitsTip"))
         for i, (kind, offered) in enumerate(drawing.OFFERED_UNITS):
@@ -557,6 +567,16 @@ class Panel(unohelper.Base, XUIElement, XToolPanel, XSidebarPanel, XComponent):
         if data is None:
             return rows
         rows += [(["levelLabel", "level"], "control", (1, 2))]
+        if data.get("limits"):
+            rows += [(["limitTitle"], "label"), (["limitRule"], "control")]
+            rule = self._limit_rule()
+            if rule.get("hasLower"):
+                rows.append((["lowerTitle", "lower"], "control", (1, 2)))
+            if rule.get("hasUpper"):
+                rows.append((["upperTitle", "upper"], "control", (1, 2)))
+            rows.append((["limitApply", "limitReset"], "control", (1, 2)))
+        if data.get("sources"):
+            rows += [(["sourceTitle"], "label"), (["sourceText"], "six")]
         if not data.get("hasValues"):
             return rows
         status = self.controls["valStatus"].getModel().Label
@@ -964,6 +984,7 @@ class Panel(unohelper.Base, XUIElement, XToolPanel, XSidebarPanel, XComponent):
             return
         t = lambda k: i18n.text(k, self.lang)  # noqa: E731
         previous = (self.value_data or {}).get("id")
+        old_rule = self._limit_rule().get("key")
         self.value_data = data
         self.updating = True
         try:
@@ -980,6 +1001,13 @@ class Panel(unohelper.Base, XUIElement, XToolPanel, XSidebarPanel, XComponent):
                 self.controls["valName"].getModel().Label = head if data.get("hasValues") else \
                     "%s\n%s" % (data.get("name") or "", t("valNone"))
                 self.controls["valStatus"].getModel().Label = values.status_line(obj, self.lang)
+                rules = data.get("limits") or []
+                chooser = self.controls["limitRule"]
+                chooser.getModel().StringItemList = tuple(row["name"] for row in rules)
+                if rules:
+                    chooser.selectItemPos(next((i for i, r in enumerate(rules) if r["key"] == old_rule), 0), True)
+                    self._fill_limit()
+                self.controls["sourceText"].setText(drawing.source_text(data.get("sources") or [], self.lang))
                 self.value_rows = values.rows(obj, level, data.get("explained"), self.value_errors, self.lang)
                 self.value_starts = {}
                 for i in range(VALUE_SLOTS):
@@ -1054,6 +1082,34 @@ class Panel(unohelper.Base, XUIElement, XToolPanel, XSidebarPanel, XComponent):
     def _mute(self, i):
         if i < len(self.check_list) and self.check_list[i]["id"]:
             self._run("muteCheck", {"key": self.check_list[i]["id"], "mute": "1"})
+
+    def _limit_rule(self):
+        rules = (self.value_data or {}).get("limits") or []
+        pos = self.controls["limitRule"].getSelectedItemPos() if rules else -1
+        return rules[pos] if 0 <= pos < len(rules) else {}
+
+    def _fill_limit(self):
+        rule = self._limit_rule()
+        for key, side, label in (("min", "lower", "limitMin"), ("max", "upper", "limitMax")):
+            value = rule.get(key)
+            self.controls[side].setText("" if value is None else str(value))
+            self.controls[side + "Title"].getModel().Label = " ".join(filter(None, (i18n.text(label, self.lang), rule.get("unit"))))
+        self.controls["limitReset"].getModel().Enabled = bool(rule.get("custom"))
+
+    def _change_limit_rule(self):
+        if not self.updating:
+            self._fill_limit()
+            self._relayout()
+
+    def _save_limit(self, reset):
+        rule = self._limit_rule()
+        if rule:
+            args = {"key": rule["key"]}
+            if not reset:
+                for side, supported in (("lower", "hasLower"), ("upper", "hasUpper")):
+                    if rule.get(supported):
+                        args[side] = self.controls[side].getText()
+            self._run("setCheckThreshold", args)
 
     def _unit_chosen(self, i):
         if self.updating or i >= len(self.unit_list):

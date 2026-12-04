@@ -9,7 +9,7 @@
 // "Show values in" with the preferred unit per quantity kind (`setUnitPreference`).
 
 import type { Session } from "../engine/client";
-import type { CheckInfo, EditorState, ObjectValues, ValueLevel, VarInfo } from "../engine/types";
+import type { CheckInfo, CheckLimit, EditorState, ObjectValues, ValueLevel, VarInfo } from "../engine/types";
 import { lang, t } from "../i18n";
 import { clamp, h } from "./dom";
 import { UNIT_CHOICES, canDragValue, checkLine, dragValueStep, rangeText } from "./handlelogic";
@@ -174,7 +174,12 @@ export class ValueCard {
       foot.append(h("label", { class: "isk-check" }, box, h("span", {}, t("val.show"))));
     }
     card.append(foot);
-    if (values?.vars.length) card.append(this.unitChoices());
+    if (values?.vars.length) {
+      card.append(this.unitChoices());
+      const limits = this.host.session().checkLimits(id, lang());
+      if (limits.length) card.append(this.limitChoices(limits));
+      card.append(this.sources(id));
+    }
     card.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); this.close(); } });
     if (old) old.replaceWith(card); else this.root.append(card);
     this.el = card;
@@ -194,6 +199,61 @@ export class ValueCard {
 
   /** Open state of "Show values in" (kept while the card is redrawn). */
   private unitsOpen = false;
+  private limitsOpen = false;
+  private sourcesOpen = false;
+
+  private limitChoices(limits: CheckLimit[]): HTMLElement {
+    const section = h("details", { class: "isk-val-units", open: this.limitsOpen }, h("summary", {}, t("val.checkLimits")));
+    section.addEventListener("toggle", () => { if (section.isConnected) this.limitsOpen = section.open; });
+    for (const limit of limits) {
+      const form = h("form", { class: "isk-check-limit" });
+      form.append(h("strong", {}, limit.name + (limit.unit ? " (" + limit.unit + ")" : "")));
+      const field = (label: string, value: number | undefined) => {
+        const input = h("input", { class: "isk-input", type: "number", step: "any", min: 0, max: limit.ceiling, value });
+        form.append(h("label", { class: "isk-field" }, h("span", {}, label), input));
+        return input;
+      };
+      const lower = limit.hasLower ? field(t("val.minimum"), limit.min) : undefined;
+      const upper = limit.hasUpper ? field(t("val.maximum"), limit.max) : undefined;
+      const apply = (lo?: number, hi?: number) => {
+        try { this.host.apply(this.host.session().setCheckThreshold(limit.key, lo, hi), true); }
+        catch (e) { this.host.report(e); }
+      };
+      form.addEventListener("submit", e => {
+        e.preventDefault();
+        if (form.reportValidity()) apply(lower?.value ? lower.valueAsNumber : undefined, upper?.value ? upper.valueAsNumber : undefined);
+      });
+      const reset = h("button", { type: "button", class: "isk-link", disabled: !limit.custom }, t("val.resetLimit"));
+      reset.addEventListener("click", () => apply());
+      form.append(h("div", { class: "isk-row" }, h("button", { type: "submit", class: "isk-btn" }, t("val.applyLimit")), reset));
+      section.append(form);
+    }
+    return section;
+  }
+
+  private sources(id: string): HTMLElement {
+    const section = h("details", { class: "isk-val-units", open: this.sourcesOpen }, h("summary", {}, t("val.sources")));
+    const content = h("dl", { class: "isk-relation-sources" });
+    section.append(content);
+    // Solving the source's net can be expensive. Request its equations only when the section is opened.
+    const load = () => {
+      if (!content.parentElement || content.hasChildNodes()) return;
+      try {
+        for (const row of this.host.session().valueSources(id, lang())) {
+          content.append(h("dt", {}, row.name), h("dd", {}, row.formula,
+            h("small", {}, row.source ? "[" + row.source + "] " + row.citation : t("val.noCitation"))));
+        }
+        if (!content.hasChildNodes()) content.replaceWith(h("p", {}, t("val.noRelations")));
+      } catch (e) { this.host.report(e); }
+    };
+    if (section.open) load();
+    section.addEventListener("toggle", () => {
+      if (!section.isConnected) return;
+      this.sourcesOpen = section.open;
+      if (section.open) load();
+    });
+    return section;
+  }
 
   /**
    * "Show values in" (Calc 6, as the COM add-in's Values menu): the preferred unit per quantity kind for this drawing –

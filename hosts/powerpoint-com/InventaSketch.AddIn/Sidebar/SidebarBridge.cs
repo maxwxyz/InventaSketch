@@ -41,7 +41,8 @@ namespace InventaSketch.AddIn.Sidebar
         public void UnitSelected(SketchUnit unit)
         {
             if (_pane is null || _applying) return;
-            var json = JsonSerializer.Serialize(new { type = "selection", unitId = unit.Id, payload = DocumentJson.ToCompact(unit.Doc) });
+            var json = JsonSerializer.Serialize(new { type = "selection", unitId = unit.Id, payload = DocumentJson.ToCompact(unit.Doc),
+                checkThresholds = CurrentThresholds() });
             _pane.Post(json);
         }
 
@@ -62,7 +63,15 @@ namespace InventaSketch.AddIn.Sidebar
                 var id = s.Tags["ISK_ID"];
                 if (!string.IsNullOrEmpty(id)) ids.Add(id);
             }
-            _pane.Post(JsonSerializer.Serialize(new { type = "present", unitIds = ids }));
+            _pane.Post(JsonSerializer.Serialize(new { type = "present", unitIds = ids, checkThresholds = CurrentThresholds() }));
+        }
+
+        private JsonElement? CurrentThresholds()
+        {
+            var text = ValueDocSettings.ExplicitThresholdText(_app.ActivePresentation);
+            if (text.Length == 0) return null;
+            try { return JsonSerializer.Deserialize<JsonElement>(text); }
+            catch (JsonException ex) { Log.Error("Sidebar check limits", ex); return null; }
         }
 
         private void OnMessage(string json)
@@ -84,12 +93,29 @@ namespace InventaSketch.AddIn.Sidebar
                         Log.Info("Sidebar place " + itemId + ": " + (itemId is not null && _place(itemId)));
                         break;
                     }
+                case "checkThresholds":
                 case "units":
                     {
                         var id = root.GetProperty("id").GetInt32();
                         try
                         {
-                            ApplyUnits(root);
+                            if (type == "units") ApplyUnits(root);
+                            else
+                            {
+                                var p = _app.ActivePresentation;
+                                var element = root.GetProperty("checkThresholds");
+                                var limits = JsonSerializer.Deserialize<Dictionary<string, CheckRange>>(element.GetRawText(), DocumentJson.Options)
+                                    ?? throw new ArgumentException("Missing check limits.");
+                                var specs = CheckLimitSpec.For(_registry().Types).ToDictionary(s => s.Key);
+                                var settings = new DocumentSettings();
+                                foreach (var pair in limits)
+                                    settings = settings.WithCheckLimit(specs[pair.Key], pair.Value.Min, pair.Value.Max);
+                                if (ValueDocSettings.ExplicitThresholdText(p) != ValueDocSettings.ThresholdText(settings))
+                                {
+                                    _app.StartNewUndoEntry();
+                                    ValueDocSettings.SetThresholds(p, settings);
+                                }
+                            }
                             _pane?.Post(JsonSerializer.Serialize(new { type = "ack", id, ok = true }));
                         }
                         catch (Exception ex)
@@ -106,6 +132,7 @@ namespace InventaSketch.AddIn.Sidebar
         {
             try
             {
+                if (_app.ActiveWindow.View.Slide is PowerPoint.Slide slide) SlideUnits(slide);
                 var sel = _app.ActiveWindow.Selection;
                 if (sel.Type != PowerPoint.PpSelectionType.ppSelectionShapes || sel.ShapeRange.Count != 1) return;
                 var unit = SketchUnits.Read(sel.ShapeRange[1]);

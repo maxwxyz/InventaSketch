@@ -35,6 +35,10 @@ namespace InventaSketch.Engine
         public string? View { get; set; }
         public string? Key { get; set; }
         public JsonElement? Value { get; set; }
+        public double? Lower { get; set; }
+        public double? Upper { get; set; }
+        /// <summary>Presentation-wide check limits for createSession/importCompact. An empty map explicitly resets them.</summary>
+        public Dictionary<string, CheckRange>? CheckThresholds { get; set; }
         public Style? Style { get; set; }
         public bool? Replace { get; set; }
         public string? Text { get; set; }
@@ -416,6 +420,7 @@ namespace InventaSketch.Engine
 
     public sealed class EditorState
     {
+        public IReadOnlyDictionary<string, CheckRange>? CheckThresholds { get; set; }
         public string Session { get; set; } = "";
         public int Revision { get; set; }
         public string PageId { get; set; } = "";

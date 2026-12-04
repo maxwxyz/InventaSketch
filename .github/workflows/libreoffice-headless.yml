@@ -1,0 +1,87 @@
+name: LibreOffice headless acceptance
+
+on:
+  workflow_dispatch:
+    inputs:
+      powerpoint_fixture:
+        description: Optional path to a PowerPoint COM test presentation committed in the selected revision
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            rid: linux-x64
+            uno_python: /usr/bin/python3
+            soffice: /usr/lib/libreoffice/program/soffice
+          - os: macos-15
+            rid: osx-arm64
+            uno_python: /Applications/LibreOffice.app/Contents/Resources/python
+            soffice: /Applications/LibreOffice.app/Contents/MacOS/soffice
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      UNO_PYTHON: ${{ matrix.uno_python }}
+      SOFFICE: ${{ matrix.soffice }}
+      RID: ${{ matrix.rid }}
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install LibreOffice and the system Python UNO bridge
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libreoffice-impress libreoffice-draw libreoffice-calc libreoffice-script-provider-python python3-uno fonts-liberation
+      - name: Install the native LibreOffice application with its bundled Python
+        if: runner.os == 'macOS'
+        run: |
+          if [[ ! -d /Applications/LibreOffice.app ]]; then brew install --cask libreoffice; fi
+
+      - name: Verify the host and package the native extension
+        shell: bash
+        run: |
+          mkdir -p reports/libreoffice
+          {
+            git rev-parse HEAD
+            uname -sm
+            dotnet --version
+            "$SOFFICE" --version
+            "$UNO_PYTHON" -c 'import sys, uno; print(sys.executable, sys.version); print(uno.__file__); assert uno.getComponentContext().ServiceManager is not None'
+          } | tee reports/libreoffice/environment.txt
+          python3 hosts/libreoffice/scripts/package.py --dotnet "$(command -v dotnet)" --rid "$RID" --out "$RUNNER_TEMP/oxt"
+
+      - name: Install the extension in a temporary profile and run all headless phases
+        shell: bash
+        env:
+          POWERPOINT_FIXTURE: ${{ inputs.powerpoint_fixture }}
+        run: |
+          set -- --oxt "$RUNNER_TEMP"/oxt/*.oxt --soffice "$SOFFICE" --out reports/libreoffice
+          if [[ -n "$POWERPOINT_FIXTURE" ]]; then
+            [[ "$POWERPOINT_FIXTURE" == *.pptx ]]
+            mkdir -p "$RUNNER_TEMP/fixture"
+            fixture="$RUNNER_TEMP/fixture/${POWERPOINT_FIXTURE##*/}"
+            git cat-file blob "$GITHUB_SHA:$POWERPOINT_FIXTURE" > "$fixture"
+            set -- "$@" --from-powerpoint "$fixture"
+          fi
+          "$UNO_PYTHON" hosts/libreoffice/tests/integration_test.py "$@" 2>&1 | tee reports/libreoffice/run.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: libreoffice-${{ matrix.rid }}
+          path: reports/libreoffice/
+          retention-days: 14
+          if-no-files-found: warn

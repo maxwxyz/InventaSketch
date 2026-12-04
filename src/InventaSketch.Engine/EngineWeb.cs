@@ -47,6 +47,7 @@ namespace InventaSketch.Engine
             _methods["connectCrossing"] = ConnectCrossingCore;
             _methods["insertMediumLegend"] = InsertMediumLegendCore;
             _methods["valueSettings"] = ValueSettingsCore;
+            _methods["hostThresholds"] = HostThresholdsCore;
             _methods["links"] = LinksCore;
             _methods["toggleLink"] = ToggleLinkCore;
             _methods["polylineHandles"] = PolylineHandlesCore;
@@ -341,6 +342,20 @@ namespace InventaSketch.Engine
 
         // ------------------------------------------------------------------ Calc 6 settings
 
+        /// <summary>Adopts a host-side change (e.g. native Office undo). Repeated selection notifications are reads.</summary>
+        private object HostThresholdsCore(EngineRequest r)
+        {
+            var s = S(r);
+            var limits = r.CheckThresholds;
+            if (!ChangeSet.SameLimits(limits, s.Doc.Settings.CheckThresholds))
+            {
+                SketchDocument Update(SketchDocument d) => d with { Settings = d.Settings with { CheckThresholds = limits } };
+                if (s.Doc.Objects.Count == 0 && !s.History.CanUndo && !s.History.CanRedo) s.Reset(Update(s.Doc));
+                else s.Apply("Check limits", Update);
+            }
+            return StateOf(s, r);
+        }
+
         private object ValueSettingsCore(EngineRequest r)
         {
             var s = S(r);
@@ -348,6 +363,7 @@ namespace InventaSketch.Engine
             {
                 mutedChecks = s.Doc.Settings.MutedChecks ?? Array.Empty<string>(),
                 unitPreferences = s.Doc.Settings.UnitPreferences ?? new Dictionary<string, string>(),
+                checkThresholds = s.Doc.Settings.CheckThresholds,
             };
         }
 

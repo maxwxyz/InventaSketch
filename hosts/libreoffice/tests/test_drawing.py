@@ -93,6 +93,22 @@ class NamesAcrossPages(unittest.TestCase):
 
 
 class CheckSettingsAndUnits(unittest.TestCase):
+    def test_threshold_uses_engine_units_and_resets_independently_of_other_rules(self):
+        row = {"key": "test", "custom": True, "min": 1, "max": 4.5, "defaultMin": 1, "defaultMax": None}
+        text = drawing.with_limit('{"other":{"min":3}}', row)
+        self.assertEqual(drawing.limit_map(text), {"other": {"min": 3}, "test": {"max": 4.5}})
+        self.assertIn(("setCheckThreshold", {"key": "test", "lower": None, "upper": 4.5}),
+                      drawing.settings_calls("", "", text))
+        self.assertEqual(drawing.limit_map(drawing.with_limit(text, dict(row, custom=False))), {"other": {"min": 3}})
+        self.assertEqual(drawing.with_limit('{"test":{"max":4.5}}', dict(row, custom=False)), "{}")
+
+    def test_sources_include_formula_bibliography_and_explicit_uncited_equations(self):
+        rows = [{"name": "A", "formula": "Q = A v", "source": "S1", "citation": "Book"},
+                {"name": "B", "formula": "y = x"}]
+        self.assertEqual(drawing.source_text(rows, "en"),
+                         "A\nQ = A v\nS1 Book\n\nB\ny = x\nNo bibliographic reference recorded.")
+        self.assertIn("Keine Literaturangabe", drawing.source_text(rows, "de"))
+
     def test_muted_checks(self):
         self.assertEqual(drawing.parse_muted(" elec.r.power; ;elec.r.power;x.y "), ["elec.r.power", "x.y"])
         self.assertEqual(drawing.with_muted(None, "elec.r.power", True), "elec.r.power")

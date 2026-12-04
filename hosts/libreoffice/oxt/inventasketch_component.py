@@ -96,7 +96,7 @@ COMMANDS = ("insert", "library", "editModel", "describe", "setView", "redraw", "
             "action", "param", "text", "duplicate", "delete", "connected", "insertPlace", "place", "menu", "values",
             "loadValues", "setValue", "clearValue", "valueLevel", "showValues", "calc", "importCode", "tools",
             # Drawing-wide settings (colour by medium, names across pages, check settings, units, calculation sheet)
-            "colorBy", "legend", "sameName", "muteCheck", "unitPref", "calcSheet",
+            "colorBy", "legend", "sameName", "muteCheck", "unitPref", "calcSheet", "setCheckThreshold",
             # Commands of the whole page without a selection (number all parts)
             "pageAction")
 # Commands that change the selected unit(s); the panel is refreshed afterwards.
@@ -803,6 +803,15 @@ def _cmd_unit_pref(ctx, frame, controller, args):
     _load_values(ctx, frame, controller)
 
 
+def _cmd_check_threshold(ctx, frame, controller, args):
+    try:
+        host.set_check_threshold(engine_for(ctx), controller, args["key"], args.get("lower"), args.get("upper"))
+    except (ValueError, EngineError) as ex:
+        message(ctx, frame, i18n.text("limitInvalid") if isinstance(ex, ValueError) else str(ex), error=True)
+        return
+    _load_values(ctx, frame, controller)
+
+
 def _cmd_calc_sheet(ctx, frame, controller, args):
     """The calculation sheet: the dialog (visible window, no ``mode``); ``mode=table`` inserts it as a table;
     ``mode=csv|markdown|latex`` with ``path`` saves it, with ``copy=1`` copies it; otherwise the text is logged."""
@@ -848,6 +857,7 @@ _CONCEPT = {"action": _cmd_action, "param": _cmd_param, "text": _cmd_text, "dupl
             "valueLevel": _cmd_value_level, "showValues": _cmd_show_values, "calc": _cmd_calc,
             "importCode": _cmd_import_code, "colorBy": _cmd_color_by, "legend": _cmd_legend,
             "sameName": _cmd_same_name, "muteCheck": _cmd_mute_check, "unitPref": _cmd_unit_pref,
+            "setCheckThreshold": _cmd_check_threshold,
             "calcSheet": _cmd_calc_sheet, "pageAction": _cmd_page_action}
 
 

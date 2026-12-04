@@ -7,6 +7,8 @@ import { detectLang, setLang, t } from "./i18n";
 import { detectCapabilities, noOffice, type HostCapabilities } from "./office/capabilities";
 import { App } from "./ui/app";
 import { comBridge, comCapabilities } from "./office/combridge";
+import { readPresentationThresholds } from "./office/powerpoint";
+import type { CheckThresholds } from "./engine/types";
 
 declare global {
   interface Window {
@@ -15,7 +17,7 @@ declare global {
   }
 }
 
-interface OfficeInfo { caps: HostCapabilities; language?: string; background?: string; pageSize?: { w: number; h: number } }
+interface OfficeInfo { caps: HostCapabilities; language?: string; background?: string; pageSize?: { w: number; h: number }; checkThresholds?: CheckThresholds }
 
 async function initOffice(): Promise<OfficeInfo> {
   if (typeof Office === "undefined" || document.getElementById("app")?.dataset.host !== "office") return { caps: noOffice };
@@ -23,6 +25,7 @@ async function initOffice(): Promise<OfficeInfo> {
   if (info.host !== Office.HostType.PowerPoint) return { caps: noOffice, language: Office.context?.displayLanguage };
   const caps = detectCapabilities(Office.context.requirements);
   const out: OfficeInfo = { caps, language: Office.context.displayLanguage, background: Office.context.officeTheme?.bodyBackgroundColor };
+  out.checkThresholds = await readPresentationThresholds(caps);
   if (caps.rotation) {
     // PowerPointApi 1.10: slide size in pt → page size in mm, so page and slide coordinates match.
     try {
@@ -66,6 +69,7 @@ async function boot(): Promise<void> {
       officeLanguage: office.language,
       officeBackground: office.background,
       pageSize: office.pageSize,
+      checkThresholds: office.checkThresholds,
       loadMillis: loaded.millis,
       comBridge: com ? comBridge() : undefined,
     });

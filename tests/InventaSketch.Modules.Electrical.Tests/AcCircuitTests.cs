@@ -270,6 +270,13 @@ namespace InventaSketch.Modules.Electrical.Tests
             Assert.Equal(2 * r * 16 / 230, V(t, "K1", "du"), 9);
             Assert.Equal(2 * 16 * 16 * r, V(t, "K1", "Pl"), 9);
             Assert.Equal(Provenance.Default, t.Get("K1", "rho")!.Provenance);
+            var limit = CheckLimitSpec.For(new[] { c.Reg.Type("elec.house.cable")! }).Single(s => s.Key == "elec.cable.drop");
+            var settings = c.Doc().Settings.WithCheckLimit(limit, null, 3);
+            bool Exceeds(SketchDocument doc) => ValueSolver.Checks(ValueSolver.Solve(doc, c.Reg, null, new ValueSolveOptions { BudgetMs = 10000 }),
+                c.Reg, new RenderContext(doc)).Any(f => f.CheckId == "elec.cable.drop");
+            Assert.False(Exceeds(c.Doc()));
+            Assert.True(Exceeds(c.Doc() with { Settings = settings }));
+            Assert.False(Exceeds(c.With("K1", "dumax", "4 %").Doc() with { Settings = settings }));
             Assert.Contains(c.With("K1", "dumax", "3 %").Checks(), f => f.CheckId == "elec.cable.drop" && f.ObjectId == "K1");
             Assert.DoesNotContain(Cable(("length", "20 m"), ("section", "1,5 mm²"), ("current", "16 A"), ("voltage", "230 V"), ("dumax", "4 %")).Checks(),
                 f => f.CheckId == "elec.cable.drop");

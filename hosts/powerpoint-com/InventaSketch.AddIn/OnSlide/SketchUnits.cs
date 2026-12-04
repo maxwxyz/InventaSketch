@@ -239,16 +239,17 @@ namespace InventaSketch.AddIn.OnSlide
             // Line ends anchored to coupled gears follow too.
             touched.UnionWith(coupledIds);
             var all = All(slide);
-            var others = all.Where(u => (skip is null || !skip.Contains(u.Id)) && !u.Objects.Any(o => touched.Contains(o.Id))).ToList();
+            var others = all.Where(u => !u.Objects.Any(o => touched.Contains(o.Id))).ToList();
             // Units with line ends anchored to an edited object follow it ("Anchor").
             var anchored = others.Where(u => u.Objects.Any(o => o.Attach is not null && o.Attach.Any(x => x is not null && touched.Contains(x.ObjectId)))).ToList();
-            // Parts lists on the slide follow every part edit.
-            var lists = others.Any(u => u.Objects.Any(o => registry.Type(o.Type)?.DependsOnAllParts == true));
-            if (anchored.Count == 0 && !lists && !b.Concat(a).Any(d => NeedsContext(registry, d) || HasDependents(registry, d))) return coupled;
+            // A chart's source can receive values from a touched unit through its neighbours.
+            if (anchored.Count == 0 && !HasDependentDisplays(registry, others)
+                && !b.Concat(a).Any(d => NeedsContext(registry, d) || HasDependents(registry, d))) return coupled;
             var deps = new HashSet<string>(ChangeSet.DependentsOf(registry, Merge(b, others), Merge(a, others), touched.ToList(), lang), StringComparer.Ordinal);
             var count = 0;
             foreach (var unit in others)
             {
+                if (skip?.Contains(unit.Id) == true) continue;
                 var isAnchored = anchored.Contains(unit);
                 if (!isAnchored && !unit.Objects.Any(o => deps.Contains(o.Id))) continue;
                 var doc = isAnchored ? ResolveAnchors(registry, unit.Doc, all.Where(x => x.Id != unit.Id)) : unit.Doc;
@@ -258,6 +259,9 @@ namespace InventaSketch.AddIn.OnSlide
             if (count > 0) Log.Info("Redrew " + count + " dependent unit(s)");
             return count + coupled;
         }
+
+        internal static bool HasDependentDisplays(Registry registry, IEnumerable<SketchUnit> units)
+            => units.Any(u => u.Objects.Any(o => o.Type == Characteristics.ChartTypeId || registry.Type(o.Type)?.DependsOnAllParts == true));
 
         /// <summary>
         /// Mechanical coupling across units (<see cref="Coupling"/>): gears in mesh with an edited gear scale or move, gears on
@@ -327,10 +331,14 @@ namespace InventaSketch.AddIn.OnSlide
         public static PowerPoint.Shape? Replace(PowerPoint.Slide slide, SketchUnit unit, SketchDocument doc, Registry registry, Lang lang)
         {
             var z = unit.Shape.ZOrderPosition;
+            var alias = DocumentMirror.Alias(unit.Shape.Name);
             unit.Shape.Delete();
             var shape = Draw(slide, registry, doc, lang, z);
             if (shape is not null)
+            {
+                if (alias is not null) shape.Name += "@" + alias;
                 while (shape.ZOrderPosition > z) shape.ZOrder(Office.MsoZOrderCmd.msoSendBackward);
+            }
             return shape;
         }
     }

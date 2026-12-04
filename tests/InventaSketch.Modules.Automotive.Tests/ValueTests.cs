@@ -137,6 +137,9 @@ namespace InventaSketch.Modules.Automotive.Tests
             Assert.Contains("TTC = 1.8 s", LabelText(r, o, doc));
             var f = Checks(r, doc).Single(x => x.CheckId == "auto.ttc.low");
             Assert.Equal(CheckSeverity.Warning, f.Severity);
+            var limit = CheckLimitSpec.For(new[] { r.Type(o.Type)! }).Single(s => s.Key == "auto.ttc.low");
+            var custom = doc with { Settings = doc.Settings.WithCheckLimit(limit, 1.5, null) };
+            Assert.DoesNotContain(Checks(r, custom), x => x.CheckId == f.CheckId);
             // 30 m: 2.7 s, no warning.
             var far = o.WithParam("gap", "30 m");
             Assert.DoesNotContain(Checks(r, Fx.Doc(far).Doc), x => x.CheckId == "auto.ttc.low");

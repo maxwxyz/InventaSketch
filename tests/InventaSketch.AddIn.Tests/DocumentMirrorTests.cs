@@ -12,6 +12,11 @@ namespace InventaSketch.AddIn.Tests
         public void ParsesUnitNamesLikeLibreOffice()
         {
             Assert.Equal(("mech.gear.spur", "o3a50fce3934f"), DocumentMirror.ParseName("ISK:mech.gear.spur:o3a50fce3934f"));
+            const string alias = "m00112233445566778899aabbccddeeff";
+            Assert.Equal(("elec.resistor", "r1"), DocumentMirror.ParseName("ISK:elec.resistor:r1@" + alias));
+            Assert.Equal(alias, DocumentMirror.Alias("ISK:elec.resistor:r1@" + alias));
+            Assert.Null(DocumentMirror.Alias("ISK:elec.resistor:r1"));
+            Assert.Null(DocumentMirror.ParseName("ISK:elec.resistor:r1@broken"));
             foreach (var name in new[] { null, "", "Rectangle 1", "ISK:", "ISK:typeonly", "ISK:t:bad id", "isk:t:id" })
                 Assert.Null(DocumentMirror.ParseName(name));
         }

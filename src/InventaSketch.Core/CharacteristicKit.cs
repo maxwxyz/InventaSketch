@@ -17,6 +17,7 @@ namespace InventaSketch.Core
 
         /// <summary>Curve parameters of a pump (text with unit, optional): shut-off head H₀, maximum flow V̇_max, static head H_stat.</summary>
         public const string H0Param = "curveH0", QmaxParam = "curveQmax", HstatParam = "curveHstat";
+        private const string ReferenceSpeed = "curveReferenceSpeed", ComparisonSpeed = "curveComparisonSpeed";
 
         /// <summary>The curve parameters of a pump as optional text parameters (inspector, advanced) with the flow unit of the pump.</summary>
         public static IReadOnlyList<ParamDef> PumpParams(string flowUnit) => new[]
@@ -24,6 +25,8 @@ namespace InventaSketch.Core
             new ParamDef(H0Param, T("Pump curve: shut-off head H₀", "Pumpenkennlinie: Nullförderhöhe H₀"), ParamKind.Text) { Unit = "m", Advanced = true, Default = "" },
             new ParamDef(QmaxParam, T("Pump curve: maximum flow V̇_max", "Pumpenkennlinie: maximaler Förderstrom V̇_max"), ParamKind.Text) { Unit = flowUnit, Advanced = true, Default = "" },
             new ParamDef(HstatParam, T("System curve: static head H_stat", "Anlagenkennlinie: statische Förderhöhe H_stat"), ParamKind.Text) { Unit = "m", Advanced = true, Default = "" },
+            new ParamDef(ReferenceSpeed, T("Pump curve reference speed", "Bezugsdrehzahl der Pumpenkennlinie"), ParamKind.Text) { Unit = "rpm", Advanced = true, Default = "" },
+            new ParamDef(ComparisonSpeed, T("Comparison speed (optional)", "Vergleichsdrehzahl (optional)"), ParamKind.Text) { Unit = "rpm", Advanced = true, Default = "" },
         };
 
         public static readonly CharacteristicInfo PumpInfo = new(PumpSet, T("Pump and system curve", "Pumpen- und Anlagenkennlinie"));
@@ -78,15 +81,16 @@ namespace InventaSketch.Core
             const int n = 40;
             set.Curves.Add(new CharacteristicCurve("pump", T("Pump curve", "Pumpenkennlinie"),
                 Enumerable.Range(0, n + 1).Select(i => p.Qmax * i / n).Select(q => new Vec2(fu.FromSi(q), PumpHead(q, p.H0, p.Qmax))).ToList()));
+            var comparisonFlow = AddSpeedComparison(c, p, set, fu);
             if (p.Hstat < p.H)
             {
                 // The system curve up to where it leaves the plot (at most V̇_max).
-                var qEnd = Math.Min(p.Qmax, p.K > 0 ? Math.Sqrt(Math.Max(0, p.H0 * 1.05 - p.Hstat) / p.K) : p.Qmax);
+                var qEnd = Math.Max(comparisonFlow, Math.Min(p.Qmax, Math.Sqrt((p.H0 * 1.05 - p.Hstat) / p.K)));
                 set.Curves.Add(new CharacteristicCurve("system", T("System curve", "Anlagenkennlinie"),
                     Enumerable.Range(0, n + 1).Select(i => qEnd * i / n).Select(q => new Vec2(fu.FromSi(q), p.Hstat + p.K * q * q)).ToList()) { Look = CurveLook.Load });
                 var obj = c.Object.Id;
                 var pin = p;
-                set.Points.Add(new CharacteristicPoint("op", T("Operating point", "Betriebspunkt"), fu.FromSi(p.Q), p.H)
+                set.Points.Insert(0, new CharacteristicPoint("op", T("Operating point", "Betriebspunkt"), fu.FromSi(p.Q), p.H)
                 {
                     Label = T("Operating point", "Betriebspunkt"),
                     Motion = PointMotion.AlongX,
@@ -105,6 +109,58 @@ namespace InventaSketch.Core
             }
             set.Notes.AddRange(p.Notes);
             return set;
+        }
+
+        // Fixed impeller, liquid density and efficiency [S28]. The system resistance is independent of pump speed.
+        private static double AddSpeedComparison(CharacteristicContext c, PumpPoint p, CharacteristicSet set, Unit flowUnit)
+        {
+            bool Provided(string key) => c.Object.Params.TryGetValue(key, out var value) && (value.Number.HasValue || !string.IsNullOrWhiteSpace(value.Text));
+            if (!Provided(ReferenceSpeed) && !Provided(ComparisonSpeed)) return 0;
+            var reference = c.Param(ReferenceSpeed, Quantities.RotationalSpeed, "rpm");
+            var speed = Provided(ComparisonSpeed) ? c.Param(ComparisonSpeed, Quantities.RotationalSpeed, "rpm") : c.Value("n");
+            if (reference is not double nRef || nRef <= 0 || speed is not double n || n < 0)
+            {
+                set.Notes.Add(T("Enter a positive reference speed and a comparison or shaft speed", "Positive Bezugsdrehzahl und Vergleichs- oder Wellendrehzahl eingeben"));
+                return 0;
+            }
+            if (n == 0)
+            {
+                set.Notes.Add(T("Pump at rest: zero head and flow", "Pumpe im Stillstand: Förderhöhe und Förderstrom null"));
+                return 0;
+            }
+            var ratio = n / nRef;
+            if (Math.Abs(ratio - 1) < 1e-10) return 0;
+            var h0 = p.H0 * ratio * ratio;
+            var qmax = p.Qmax * ratio;
+            if (!(h0 > 0 && qmax > 0) || double.IsInfinity(h0) || double.IsInfinity(qmax)) return 0;
+            var rpm = Characteristics.UnitOf(Quantities.RotationalSpeed, "rpm");
+            var en = ValueFormat.Format(n, rpm, Lang.En);
+            var de = ValueFormat.Format(n, rpm, Lang.De);
+            var samples = set.Curve("pump")!.Points.Select(v => new Vec2(v.X * ratio, v.Y * ratio * ratio)).ToList();
+            set.Curves.Add(new CharacteristicCurve("pumpAtSpeed", T("Pump at " + en, "Pumpe bei " + de), samples) { Look = CurveLook.Second });
+
+            // The cubic law holds only at the homologous flow, which can differ from the new system operating point.
+            foreach (var key in new[] { "P", "Pel", "Phyd" })
+            {
+                if (c.Var(key) is not { } variable || c.Value(key) is not double power || power < 0) continue;
+                var scaled = power * ratio * ratio * ratio;
+                if (double.IsInfinity(scaled)) break;
+                var unit = Characteristics.UnitOf(Quantities.Power, variable.Unit);
+                var name = variable.Name;
+                set.Notes.Add(T(name.En + " at " + ValueFormat.Format(p.Q * ratio, flowUnit, Lang.En) + ": " + ValueFormat.Format(scaled, unit, Lang.En),
+                    name.Get(Lang.De) + " bei " + ValueFormat.Format(p.Q * ratio, flowUnit, Lang.De) + ": " + ValueFormat.Format(scaled, unit, Lang.De)));
+                break;
+            }
+            if (p.K <= 0) return 0;
+            if (h0 <= p.Hstat)
+            {
+                set.Notes.Add(T("Comparison speed cannot overcome the static head", "Vergleichsdrehzahl überwindet die statische Förderhöhe nicht"));
+                return 0;
+            }
+            // For this parabola H0 / Qmax² is invariant under a speed change.
+            var q = Math.Sqrt((h0 - p.Hstat) / (p.H0 / (p.Qmax * p.Qmax) + p.K));
+            set.Points.Add(new CharacteristicPoint("opAtSpeed", T("Operating point at " + en, "Betriebspunkt bei " + de), flowUnit.FromSi(q), p.Hstat + p.K * q * q));
+            return q;
         }
     }
 }

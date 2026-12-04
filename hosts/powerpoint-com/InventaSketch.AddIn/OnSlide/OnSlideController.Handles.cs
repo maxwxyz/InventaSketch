@@ -624,7 +624,7 @@ namespace InventaSketch.AddIn.OnSlide
             if (message == WM_LBUTTONUP)
             {
                 var unit = _unit;
-                var at = _gripAt;
+                var at = Dragging.Constrain(grip, view.ToMm(pt) + _gripOffset);
                 var moved = _gripMoved;
                 _grip = null;
                 _mode = Mode.Armed;
@@ -645,31 +645,42 @@ namespace InventaSketch.AddIn.OnSlide
             var registry = _registry();
             var lang = _lang();
             var ctxDoc = _unitContext ?? _unit.Doc;
-            SketchObject moved;
-            try { moved = registry.MoveHandle(o, grip.Key, _gripAt, new RenderContext(ctxDoc, lang)); }
+            (SketchDocument Doc, List<Primitive> Drawing, DragHandle? Handle) preview;
+            try { preview = PreviewGrip(registry, ctxDoc, o, grip, _gripAt, lang); }
             catch (Exception ex) { Log.Error("Move handle", ex); return; }
-            var doc = Edits.Update(ctxDoc, new[] { o.Id }, _ => moved);
-            var ctx = new RenderContext(doc, lang);
-            var all = Prim.Flatten(registry.Render(moved, ctx)).ToList();
-            // A data point previews its curve (the point itself is not drawn).
-            var key = grip.ShowWith ?? grip.Part;
-            var part = key is null ? all : all.Where(p => p.Tag is { } t && (t == key || t.StartsWith(key + ".", StringComparison.Ordinal))).ToList();
-            var prims = part.Count > 0 ? part : all;
-            var after = Dragging.Find(registry.DragHandles(moved, ctx), grip.Key);
+            var after = preview.Handle;
             var label = (after ?? grip).Label.Get(lang);
             var at = view.ToScreen(after?.Position ?? _gripAt);
             // What renders from the element follows live (rays through a lens whose focal length is dragged).
-            var followers = DependentsPreview(doc, new[] { moved });
+            var followers = DependentsPreview(preview.Doc, new[] { preview.Doc.Get(o.Id)! });
             Present(view, g =>
             {
                 if (followers.Count > 0) ThumbnailRenderer.DrawAll(g, followers, Partner, (float)view.Mm(1.6));
-                ThumbnailRenderer.DrawAll(g, prims, Ghost, (float)view.Mm(1.6));
+                ThumbnailRenderer.DrawAll(g, preview.Drawing, Ghost, (float)view.Mm(1.6));
             }, g =>
             {
                 if (grip.ShowWith is not null) DrawPointGrip(g, view, at, hover: true, selected: true);
                 else if (!grip.ByPart) DrawGrip(g, view, at, grip, hover: true);
                 DrawTag(g, view, at, label);
             });
+        }
+
+        /// <summary>Renders a grip drag against a temporary slide model. A linked operating point changes the source
+        /// values, so its curves and marker must both be read from the resulting document.</summary>
+        internal static (SketchDocument Doc, List<Primitive> Drawing, DragHandle? Handle) PreviewGrip(
+            Registry registry, SketchDocument original, SketchObject owner, DragHandle grip, Vec2 position, Lang lang)
+        {
+            var doc = DocumentHandles.Move(registry, original, owner.Id, grip.Key, position, lang);
+            var moved = doc.Get(owner.Id)!;
+            var ctx = new RenderContext(doc, lang).For(registry);
+            var drawing = Prim.Flatten(registry.Render(moved, ctx)).ToList();
+            // An ordinary data point previews its curve. A document-level grip can change the whole chart.
+            if (registry.Type(owner.Type) is not IDocumentHandles && (grip.ShowWith ?? grip.Part) is { } key)
+            {
+                var part = drawing.Where(p => p.Tag is { } t && (t == key || t.StartsWith(key + ".", StringComparison.Ordinal))).ToList();
+                if (part.Count > 0) drawing = part;
+            }
+            return (doc, drawing, Dragging.Find(registry.DragHandles(moved, ctx), grip.Key));
         }
 
         /// <summary>Applies a grip drag to the element on the slide (value snapped by the element): one undo step.</summary>

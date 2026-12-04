@@ -24,6 +24,7 @@ from . import i18n
 COLOR_MODES = ("off", "medium")
 MUTED_PROPERTY = "ISK_MUTED"
 UNITS_PROPERTY = "ISK_UNITS"
+LIMITS_PROPERTY = "ISK_CHECK_LIMITS"
 # The preferred units offered (quantity kind id, unit symbols; the first is the default), as in the COM add-in, but
 # with the engine's "rev/s" for revolutions per second (the engine has no "s⁻¹" for a speed of rotation).
 OFFERED_UNITS = (
@@ -214,10 +215,38 @@ def unit_rows(text, lang=None):
     return rows
 
 
-def settings_calls(muted_text, units_text):
+def limit_map(text):
+    try:
+        data = json.loads(text or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
+
+
+def with_limit(text, row):
+    """Persist only deviations from the rule defaults, using the range validated by the engine."""
+    limits = limit_map(text)
+    key = row["key"]
+    if row["custom"]:
+        limits[key] = {side: row[side] for side, default in (("min", "defaultMin"), ("max", "defaultMax"))
+                       if row.get(side) is not None and row[side] != row.get(default)}
+    else:
+        limits.pop(key, None)
+    return json.dumps(limits, sort_keys=True, separators=(",", ":"))
+
+
+def source_text(rows, lang=None):
+    return "\n\n".join("\n".join(part for part in (r.get("name"), r.get("formula"),
+                      " ".join(filter(None, (r.get("source"), r.get("citation")))) or i18n.text("noCitation", lang))
+                      if part) for r in rows)
+
+
+def settings_calls(muted_text, units_text, limits_text=None):
     """The engine calls that put the document settings into a page session: [(method, params)]."""
     calls = [("muteCheck", {"key": i}) for i in parse_muted(muted_text)]
     calls += [("setUnitPreference", {"quantityKind": k, "unit": u}) for k, u in sorted(parse_units(units_text).items())]
+    calls += [("setCheckThreshold", {"key": key, "lower": v.get("min"), "upper": v.get("max")})
+              for key, v in sorted(limit_map(limits_text).items())]
     return calls
 
 

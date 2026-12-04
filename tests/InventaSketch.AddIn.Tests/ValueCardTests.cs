@@ -11,6 +11,46 @@ namespace InventaSketch.AddIn.Tests
     {
         private static readonly Registry Registry = ModuleCatalog.CreateDefault();
 
+        [Fact]
+        public void CheckLimitsRoundTripAndResetOverrideOlderUnitSettings()
+        {
+            var spec = new CheckLimitSpec("check.max", new I18nText("Maximum"), "%", null, null) { OptionalUpper = true };
+            var original = new DocumentSettings().WithCheckLimit(spec, null, 4.5);
+            var stored = ValueDocSettings.ThresholdText(original);
+            var reopened = ValueDocSettings.ReadThresholds(stored, new DocumentSettings());
+            Assert.Equal(4.5, spec.Effective(reopened).Max);
+            var reset = ValueDocSettings.ThresholdText(reopened.WithCheckLimit(spec, null, null));
+            Assert.Null(spec.Effective(ValueDocSettings.ReadThresholds(reset, original)).Max);
+        }
+
+        [Fact]
+        public void SourcesPaneShowsTheFormulaAndMarksMissingBibliography()
+        {
+            var citations = new[] { new RelationCitation("a", "Flow", "Q = v A", "S1", "Book"),
+                new RelationCitation("b", "Estimate", "y = x", "", "") };
+            var text = LimitsAndSourcesDialog.SourceText(citations, Lang.De);
+            Assert.Contains("Q = v A", text);
+            Assert.Contains("S1 Book", text);
+            Assert.Contains("Keine Literaturangabe", text);
+        }
+
+        [Fact]
+        public void ShorterThresholdSettingsDiscardLegacySegments()
+        {
+            var props = new System.Collections.Generic.Dictionary<string, string>();
+            const string key = ValueDocSettings.LimitsTag;
+            void Store(string v) => DocumentMirror.ReplaceSettingChunks(key, v, (k, text) => props[k] = text,
+                props.ContainsKey, k => props.Remove(k));
+            string? Read(string k) => props.TryGetValue(k, out var text) ? text : null;
+            var longText = new string('x', 670);
+            Store(longText);
+            Assert.Equal(3, props.Count);
+            Assert.Equal(longText, DocumentMirror.Join(Read, key));
+            Store("{}");
+            Assert.Single(props);
+            Assert.Equal("{}", DocumentMirror.Join(Read, key));
+        }
+
         private static (SketchDocument Doc, SketchObject O) Resistor(params (string Key, string Text)[] values)
         {
             var o = Registry.Create(Registry.Library.First(i => i.TypeId == "elec.resistor"), new Vec2(50, 50));

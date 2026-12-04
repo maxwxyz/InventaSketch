@@ -206,6 +206,9 @@ namespace InventaSketch.Modules.BuildingServices.Tests
             Assert.Equal(41000, Val(Solve(doc, r), "pu", "dpC"), 6);
             var findings = Checks(r, doc);
             Assert.Contains(findings, f => f.CheckId == "heat.circuit.balance" && f.ObjectId == "pu" && f.Severity == CheckSeverity.Hint);
+            var limit = CheckLimitSpec.For(new[] { r.Type(doc.Get("pu")!.Type)! }).Single(s => s.Key == "heat.circuit.balance");
+            // (41 − 18) / 41 ≈ 56 %. The same circuit meets a 60 % allowance.
+            Assert.DoesNotContain(Checks(r, doc with { Settings = doc.Settings.WithCheckLimit(limit, null, 60) }), f => f.CheckId == "heat.circuit.balance");
             Assert.DoesNotContain(findings, f => f.CheckId == "heat.pump.head");
         }
 

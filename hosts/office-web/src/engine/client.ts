@@ -7,7 +7,7 @@ import type {
   MotionInfo, MotionPreview, PreflightResult, PartView, SanitizeMode, SanitizeOptions, SanitizeResult,
   CalcResult, CodeImportResult, ConnectOption, ConvertUnitResult, DragHandleInfo, ExplainResult, ObjectHandles, ValueLevel, ValuesResult,
   CalcSheetMode, CalcSheetResult, InsertHandleInfo, LinkInfo, PolylineHandles, Vec2,
-  CheckInfo, CrossingInfo, DesignationInfo, LineEndInfo, MediumColourInfo, ValueSettings, OtherPageNumerals,
+  CheckInfo, CheckLimit, CheckThresholds, RelationCitation, CrossingInfo, DesignationInfo, LineEndInfo, MediumColourInfo, ValueSettings, OtherPageNumerals,
 } from "./types";
 
 export interface EngineBackend {
@@ -31,8 +31,8 @@ export class Engine {
     return this.call("version");
   }
 
-  createSession(lang: string, pageWidth?: number, pageHeight?: number): EditorState {
-    return this.call("createSession", { lang, pageWidth, pageHeight });
+  createSession(lang: string, pageWidth?: number, pageHeight?: number, checkThresholds?: CheckThresholds): EditorState {
+    return this.call("createSession", { lang, pageWidth, pageHeight, checkThresholds });
   }
 
   catalog(lang: string): Catalog {
@@ -173,7 +173,8 @@ export class Session {
     return this.c("renderPageSvg", options);
   }
   drawPlan(ids: string[] | undefined, capabilities: DrawCapabilities): DrawPlan { return this.c("drawPlan", { ids, capabilities }); }
-  importCompact(payload: string): EditorState { return this.c("importCompact", { payload }); }
+  importCompact(payload: string, checkThresholds?: CheckThresholds): EditorState { return this.c("importCompact", { payload, checkThresholds }); }
+  hostThresholds(checkThresholds: CheckThresholds | null): EditorState { return this.c("hostThresholds", { checkThresholds }); }
   hostTransform(ids: string[], from: { x: number; y: number; w: number; h: number }, target: { x: number; y: number; w: number; h: number }, rotation: number): EditorState {
     return this.c("hostTransform", { ids, from, target, rotation });
   }
@@ -248,9 +249,9 @@ export class Session {
   importCode(text: string, lang: string, mode = "auto"): CodeImportResult { return this.c("importCode", { text, lang, mode }); }
   /** Grips on values of `ids` (chart limit lines, value lines, markers, points), page mm. */
   dragHandles(ids: string[], lang: string): ObjectHandles[] { return this.c("dragHandles", { ids, lang }); }
-  /** Preview of grip `key` of element `id` dragged to x/y: the snapped grip with its label, document unchanged. */
-  moveHandlePreview(id: string, key: string, x: number, y: number, lang: string): DragHandleInfo | null {
-    return this.c<{ handle: DragHandleInfo | null }>("moveHandle", { id, key, x, y, lang, preview: true }).handle;
+  /** Snapped grip and, for document-level operating points, its chart rendered from temporary source values. */
+  moveHandlePreview(id: string, key: string, x: number, y: number, lang: string): { handle: DragHandleInfo | null; svg?: string } {
+    return this.c("moveHandle", { id, key, x, y, lang, preview: true });
   }
   /** Drags grip `key` of element `id` to x/y (constrained and snapped by the element); one undo step. */
   moveHandle(id: string, key: string, x: number, y: number): EditorState { return this.c("moveHandle", { id, key, x, y }); }
@@ -322,6 +323,11 @@ export class Session {
   }
   /** Violated plausibility checks of `ids` (none: the page); muted checks are left out. */
   checks(ids: string[] | undefined, lang: string): CheckInfo[] { return this.c("checks", { ids, lang }); }
+  checkLimits(id: string, lang: string): CheckLimit[] { return this.c("checkLimits", { id, lang }); }
+  setCheckThreshold(key: string, lower?: number, upper?: number): EditorState {
+    return this.c<{ state: EditorState }>("setCheckThreshold", { key, lower, upper }).state;
+  }
+  valueSources(id: string, lang: string): RelationCitation[] { return this.c("valueSources", { id, lang }); }
   /** Mutes (or with `mute` false unmutes) check `key` for the drawing; one undo step. */
   muteCheck(key: string, mute = true): EditorState { return this.c<{ state: EditorState }>("muteCheck", { key, text: mute ? "on" : "off" }).state; }
   /** The preferred display unit of `quantityKind` ("" clears it); one undo step. */

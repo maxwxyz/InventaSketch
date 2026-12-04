@@ -21,7 +21,7 @@ namespace InventaSketch.Modules.Automotive
         private static ParamDef Text(string key, I18nText label, string unit, bool advanced = false) => new(key, label, ParamKind.Text) { Unit = unit, Advanced = advanced };
 
         /// <summary>TTC threshold of the warning (s): a common rule of thumb for critical following situations, not a standard value.</summary>
-        public const double TtcWarning = 2.0;
+        private static readonly CheckLimitSpec TtcLimit = new("auto.ttc.low", T("Minimum time to collision", "Mindestzeit bis zur Kollision"), "s", 2, null);
 
         // ------------------------------------------------------------------ time to collision
 
@@ -68,11 +68,12 @@ namespace InventaSketch.Modules.Automotive
 
         public static readonly IReadOnlyList<Relation> TtcRelations = new[] { TtcRelation };
 
-        /// <summary>auto.ttc.low: the time to collision is below 2 s.</summary>
+        /// <summary>auto.ttc.low: the time to collision is below the drawing's threshold.</summary>
         public static readonly ValueCheck TtcLow = new("auto.ttc.low", CheckSeverity.Warning,
-            T("The time to collision TTC is below 2 s: a critical approach. Increase the gap or reduce the ego speed (2 s is a common rule of thumb; use the threshold of your own function where it differs).",
-              "Die Zeit bis zur Kollision TTC liegt unter 2 s: eine kritische Annäherung. Abstand vergrößern oder die Egogeschwindigkeit verringern (2 s ist ein üblicher Richtwert; wo die eigene Funktion eine andere Schwelle hat, diese verwenden)."),
-            "TTC ≥ 2 s", c => c["ttc"] is double t && t < TtcWarning - 1e-9);
+            T("The time to collision is below the configured minimum. Check the gap and the relative speed.",
+              "Die Zeit bis zur Kollision liegt unter der eingestellten Mindestzeit. Abstand und Relativgeschwindigkeit prüfen."),
+            "TTC ≥ TTC_min", c => c["ttc"] is double t && TtcLimit.Effective(c.Context.Doc.Settings).Min is double min && t < min - 1e-9)
+        { Limits = new[] { TtcLimit } };
 
         public static readonly IReadOnlyList<ValueCheck> TtcChecks = new[] { TtcLow };
 

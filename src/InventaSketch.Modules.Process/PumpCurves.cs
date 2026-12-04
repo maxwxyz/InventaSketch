@@ -8,7 +8,8 @@ namespace InventaSketch.Modules.Process
     /// <summary>
     /// Calc 5 (linked charts): the centrifugal pump offers its pump curve H(V̇) = H₀·(1 − (V̇/V̇_max)²) with the system curve
     /// H_stat + k·V̇² and the operating point (<see cref="CharacteristicKit.PumpAndSystem"/>, [S28]). The curve data H₀, V̇_max
-    /// and H_stat are optional text parameters of the pump; the chart is a dependent of the pump, so it follows every edit.
+    /// and H_stat are optional. A reference speed enables comparison with the shaft speed or an explicit comparison speed.
+    /// The linked chart is a dependent of the pump.
     /// </summary>
     internal sealed partial class ProcessType : ICharacteristics
     {

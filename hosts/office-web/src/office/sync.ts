@@ -2,9 +2,9 @@
 // InventaSketch group back into the editor and adopt native moves/resizes. All slide work goes through one WorkQueue.
 
 import type { Session } from "../engine/client";
-import type { DrawCapabilities, EditorState, PlanUnit } from "../engine/types";
+import type { CheckThresholds, DrawCapabilities, EditorState, PlanUnit } from "../engine/types";
 import type { HostCapabilities } from "./capabilities";
-import { acknowledgeSelectedBounds, deleteUnitShapes, nativelyEdited, readSelectedUnits, writeUnits, type BoxPt } from "./powerpoint";
+import { deleteUnitShapes, nativeRotation, nativelyEdited, readSelectedUnits, writePresentationThresholds, writeUnits, type BoxPt } from "./powerpoint";
 import { WorkQueue } from "./workqueue";
 
 export interface SyncHost {
@@ -40,12 +40,22 @@ export class SlideSync {
   /** Objects touched by edits since the last live write (coalesced writes must not lose earlier edits). */
   private touched = new Set<string>();
   private touchedAll = false;
+  private pendingLimits?: CheckThresholds;
   lastNotes: string[] = [];
 
   constructor(private readonly h: SyncHost) {}
 
   get writingNow(): boolean {
     return this.writing > 0;
+  }
+
+  /** Document settings are saved even when live drawing updates are disabled or no units have been inserted. */
+  scheduleThresholds(limits: CheckThresholds): Promise<void> {
+    this.pendingLimits = limits;
+    return this.queue.latest("limits", async () => {
+      await writePresentationThresholds(this.h.host, limits);
+      if (this.pendingLimits === limits) this.pendingLimits = undefined;
+    });
   }
 
   /** Draws the given objects (default: all) onto the current slide and tracks them for live updates. */
@@ -97,14 +107,14 @@ export class SlideSync {
       let edited = false;
       const all: string[] = [];
       for (const u of list) {
-        st = session.importCompact(u.payload!);
+        st = session.importCompact(u.payload!, this.pendingLimits ?? u.checkThresholds);
         const ids = st.selection;
         this.units.set(u.unitId, ids);
         all.push(...ids);
         if (nativelyEdited(u) && u.stored) {
-          const rot = (u.current.rotation ?? 0) - (u.stored.rotation ?? 0);
+          const rot = nativeRotation(u.stored, u.current);
           st = session.hostTransform(ids, rect(u.stored), rect(u.current), rot);
-          await acknowledgeSelectedBounds(u.unitId, this.h.host);
+          // The saved payload and reference bounds are a pair. Keep both until the next write commits the edited model.
           edited = true;
         }
       }

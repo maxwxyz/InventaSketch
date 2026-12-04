@@ -3,7 +3,7 @@
 // lines) and reports the selected InventaSketch unit back. Same public surface as SlideSync, so the App does not care.
 
 import type { Session } from "../engine/client";
-import type { DrawCapabilities, EditorState, PlanUnit } from "../engine/types";
+import type { CheckThresholds, DrawCapabilities, EditorState, PlanUnit } from "../engine/types";
 import type { HostCapabilities } from "./capabilities";
 import { liveRedrawIds } from "./sync";
 
@@ -28,7 +28,7 @@ export const comDraw: DrawCapabilities = { freeform: true, arrowheads: true, pat
 
 export interface ComSyncHost {
   session(): Session;
-  adopt(state: EditorState, reason: "loaded" | "native-edit"): void;
+  adopt(state: EditorState, reason: "loaded" | "native-edit" | "settings"): void;
   report(error: unknown): void;
   /** Modules hidden in the COM add-in ("Show and hide modules"): the sidebar library hides them too. */
   hideModules?(moduleIds: string[]): void;
@@ -36,8 +36,8 @@ export interface ComSyncHost {
 
 /** Messages from the COM add-in. */
 type FromHost =
-  | { type: "selection"; unitId: string; payload: string }
-  | { type: "present"; unitIds: string[] }
+  | { type: "selection"; unitId: string; payload: string; checkThresholds?: CheckThresholds | null }
+  | { type: "present"; unitIds: string[]; checkThresholds?: CheckThresholds | null }
   | { type: "hiddenModules"; ids: string[] }
   | { type: "ack"; id: number; ok: boolean; error?: string };
 
@@ -49,6 +49,7 @@ export class ComSync {
   private next = 1;
   private readonly waiting = new Map<number, { resolve: () => void; reject: (e: Error) => void }>();
   private writing = 0;
+  private limits?: CheckThresholds;
 
   constructor(private readonly h: ComSyncHost, private readonly bridge: ComSyncBridge) {
     bridge.addEventListener("message", (e) => this.receive(e.data as FromHost));
@@ -57,6 +58,11 @@ export class ComSync {
 
   get writingNow(): boolean {
     return this.writing > 0;
+  }
+
+  scheduleThresholds(checkThresholds: CheckThresholds): Promise<void> {
+    this.limits = checkThresholds;
+    return this.send({ type: "checkThresholds", checkThresholds });
   }
 
   /** Draws the given objects (default: all) on the current slide as new units. */
@@ -109,14 +115,22 @@ export class ComSync {
         return;
       }
       if (msg.type === "selection" && msg.payload && !this.writing) {
-        const st = this.h.session().importCompact(msg.payload);
+        if (msg.checkThresholds !== undefined) this.limits = msg.checkThresholds ?? undefined;
+        const st = this.h.session().importCompact(msg.payload, this.limits);
         this.units.clear();
         this.units.set(msg.unitId, st.selection);
         this.known.set(msg.unitId, st.selection);
         this.h.adopt(st, "loaded");
         return;
       }
-      if (msg.type === "present" && !this.writing) this.dropMissing(new Set(msg.unitIds));
+      if (msg.type === "present" && !this.writing) {
+        if (msg.checkThresholds !== undefined) {
+          const changed = JSON.stringify(this.limits ?? null) !== JSON.stringify(msg.checkThresholds);
+          this.limits = msg.checkThresholds ?? undefined;
+          if (changed) this.h.adopt(this.h.session().hostThresholds(msg.checkThresholds), "settings");
+        }
+        this.dropMissing(new Set(msg.unitIds));
+      }
       if (msg.type === "hiddenModules") this.h.hideModules?.(msg.ids);
     } catch (e) {
       this.h.report(e);

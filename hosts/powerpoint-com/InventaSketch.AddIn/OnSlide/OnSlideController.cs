@@ -2479,7 +2479,8 @@ namespace InventaSketch.AddIn.OnSlide
                     var ids = other.Doc.Objects.Keys.Where(changed.Contains).ToList();
                     var replaced = Edits.Update(other.Doc, ids, x => after.Get(x.Id) ?? x);
                     SketchUnits.Replace(slide, other, replaced, registry, lang);
-                    SketchUnits.RedrawDependents(slide, registry, lang, new[] { other.Doc }, new[] { replaced });
+                    // The caller still holds the current unit's shape and redraws it after all external writes.
+                    SketchUnits.RedrawDependents(slide, registry, lang, new[] { other.Doc }, new[] { replaced }, new[] { unit.Id });
                     Log.Info("Action changed " + ids.Count + " object(s) of unit " + other.Id);
                 }
             if (added.Count == 0) return;

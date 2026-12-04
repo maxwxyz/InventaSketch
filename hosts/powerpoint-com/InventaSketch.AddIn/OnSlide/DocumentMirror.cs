@@ -23,7 +23,13 @@ namespace InventaSketch.AddIn.OnSlide
         public const int Chunk = 60000;
         private const int StringProperty = 4; // msoPropertyTypeString
 
-        private static readonly Regex UnitName = new(@"^ISK:(.+):([0-9A-Za-z_.-]{1,64})$", RegexOptions.CultureInvariant);
+        private static readonly Regex UnitName = new(@"^ISK:(.+):([0-9A-Za-z_.-]{1,64})(?:@(m[0-9a-f]{32}))?$", RegexOptions.CultureInvariant);
+
+        internal static string? Alias(string? name)
+        {
+            var match = UnitName.Match(name ?? "");
+            return match.Success && match.Groups[3].Success ? match.Groups[3].Value : null;
+        }
 
         // ------------------------------------------------------------------ format (pure, unit-tested)
 
@@ -125,6 +131,33 @@ namespace InventaSketch.AddIn.OnSlide
 
         private static Office.DocumentProperties Props(PowerPoint.Presentation pres) => (Office.DocumentProperties)pres.CustomDocumentProperties;
 
+        internal static string? ReadSetting(PowerPoint.Presentation pres, string key)
+        {
+            var map = ByName(Props(pres));
+            return Join(name => Value(map, name), key);
+        }
+
+        internal static void WriteSetting(PowerPoint.Presentation pres, string key, string value)
+        {
+            var props = Props(pres);
+            var map = ByName(props);
+            ReplaceSettingChunks(key, value, (k, v) => Set(props, map, k, v), map.ContainsKey, k => Remove(map, k));
+        }
+
+        internal static void ReplaceSettingChunks(string key, string value, Action<string, string> write,
+            Func<string, bool> exists, Action<string> remove)
+        {
+            // Office.js can store up to 255 characters per custom string property.
+            var chunks = Chunks(key, value, 255);
+            foreach (var (name, text) in chunks) write(name, text);
+            for (var i = chunks.Count; ; i++)
+            {
+                var name = key + "_" + i.ToString(CultureInfo.InvariantCulture);
+                if (!exists(name)) break;
+                remove(name);
+            }
+        }
+
         private static Dictionary<string, Office.DocumentProperty> ByName(Office.DocumentProperties props)
         {
             var map = new Dictionary<string, Office.DocumentProperty>(StringComparer.Ordinal);
@@ -185,21 +218,26 @@ namespace InventaSketch.AddIn.OnSlide
                     if (!SketchUnits.IsUnit(s))
                     {
                         // A LibreOffice unit that could not be adopted keeps its mirror.
-                        if (ParseName(s.Name) is { } named) alive.Add(named.Id);
+                        if (ParseName(s.Name) is { } named) alive.Add(Alias(s.Name) ?? named.Id);
                         continue;
                     }
                     id = s.Tags["ISK_ID"];
                     model = SketchUnits.ModelTag(s);
                 }
                 catch { continue; }
-                alive.Add(id);
+                var key = Alias(s.Name) ?? id;
+                if (!alive.Add(key))
+                {
+                    do { key = "m" + Guid.NewGuid().ToString("N"); } while (!alive.Add(key));
+                    s.Name = $"ISK:{s.Tags["ISK_TYPE"]}:{id}@{key}";
+                }
                 var b = ParseTagBounds(s.Tags[SketchUnits.BoundsTag]) ?? new[] { s.Left, s.Top, s.Width, s.Height };
-                var chunks = Chunks(ModelPrefix + id, model);
+                var chunks = Chunks(ModelPrefix + key, model);
                 foreach (var (name, value) in chunks) Set(props, map, name, value);
-                for (var i = chunks.Count; map.ContainsKey(ModelPrefix + id + "_" + i.ToString(CultureInfo.InvariantCulture)); i++)
-                    Remove(map, ModelPrefix + id + "_" + i.ToString(CultureInfo.InvariantCulture));
+                for (var i = chunks.Count; map.ContainsKey(ModelPrefix + key + "_" + i.ToString(CultureInfo.InvariantCulture)); i++)
+                    Remove(map, ModelPrefix + key + "_" + i.ToString(CultureInfo.InvariantCulture));
                 // Units are drawn unrotated; a native rotation since then shows as a difference in LibreOffice.
-                Set(props, map, BoundsPrefix + id, BoundsJson(b[0], b[1], b[2], b[3], 0));
+                Set(props, map, BoundsPrefix + key, BoundsJson(b[0], b[1], b[2], b[3], 0));
                 written++;
             }
             foreach (var name in Orphans(map.Keys.ToList(), alive)) Remove(map, name);
@@ -229,11 +267,12 @@ namespace InventaSketch.AddIn.OnSlide
             var adopted = 0;
             foreach (var (s, type, id) in candidates)
             {
-                var model = Join(n => Value(map, n), ModelPrefix + id);
+                var key = Alias(s.Name) ?? id;
+                var model = Join(n => Value(map, n), ModelPrefix + key);
                 if (string.IsNullOrEmpty(model)) continue;
                 try
                 {
-                    var b = ParseBounds(Value(map, BoundsPrefix + id)) ?? new[] { s.Left, s.Top, s.Width, s.Height };
+                    var b = ParseBounds(Value(map, BoundsPrefix + key)) ?? new[] { s.Left, s.Top, s.Width, s.Height };
                     s.Tags.Add("ISK_ID", id);
                     s.Tags.Add("ISK_TYPE", type);
                     s.Tags.Add("ISK_MODEL", model);

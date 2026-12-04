@@ -223,6 +223,7 @@ textarea.isk-input { resize: vertical; }
 .isk-handle.isk-motion-joint { fill: #1f6feb; cursor: grab; }
 .isk-motion-preview { pointer-events: none; }
 .isk-motion-source { opacity: 0.25; }
+.isk-grip-source { visibility: hidden; }
 
 /* Groups of the context bar (fixed order: views | choices | element actions | insert … | transforms | style). */
 .isk-bar-sep { align-self: stretch; width: 1px; margin: 3px 2px; background: var(--border); }
@@ -401,6 +402,11 @@ textarea.isk-input { resize: vertical; }
 .isk-val-checks .isk-link { flex: none; font-size: 11px; background: none; border: 0; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
 .isk-val-units { margin-top: 6px; font-size: 12px; }
 .isk-val-units summary { cursor: pointer; color: var(--muted); }
+.isk-check-limit { display: grid; gap: 4px; padding-block: 6px; }
+.isk-relation-sources { margin: 6px 0; overflow-wrap: anywhere; }
+.isk-relation-sources dt { font-weight: 600; }
+.isk-relation-sources dd { margin: 2px 0 8px; }
+.isk-relation-sources small { display: block; }
 .isk-val-units .isk-field { grid-template-columns: 1fr 8em; margin-top: 4px; }
 /* Junction icon beside a crossing of wires or pipes ("Connect here"): two strokes and a dot in a ring. */
 .isk-junction { cursor: pointer; }
