@@ -1332,8 +1332,7 @@ mit dem Kennzeichen des Elements („*U*(R1) = …"), da die Spannung jedes Wide
   und einem Link „Stummschalten“, das ⚠-Abzeichen erscheint auch bei Warnungen; Werte ▸ „Werte anzeigen in“ bietet
   bevorzugte Einheiten für Druck, Drehzahl, Energie und Leistung (Präsentations-Tags `ISK_MUTED`, `ISK_UNITS`).
   Szenarien `calc-sheet`, `check-settings`.
-- **Offen (Calc 6):** eigene Grenzwerte für Prüfungen, ein eigener Quellenbereich (Rechenblatt und Karte nennen die
-  Quellen), dieselbe Oberfläche in Web-Add-in und LibreOffice (die Engine-Methoden gibt es).
+- Seit 04.12.2026 bieten die COM- und Web-Wertekarten sowie das Werte-Panel von LibreOffice eigene Grenzwerte für unterstützte Prüfungen und eine Quellenansicht für Beziehungen. Die Engine bietet `checkLimits`, `setCheckThreshold` und `valueSources`. Die Hostabnahme steht in der [Fähigkeitsmatrix](../hosts/capability-matrix.md).
 - **Entscheidung zu Normreihen (E-Reihen), 26.11.2026:** InventaSketch liefert keine E-Reihen oder andere
   Vorzugszahlen-Tabellen mit: sie sind Tabelleninhalt von IEC 60063 [S5], und CLAUDE.md verbietet das Kopieren von
   Normtabellen. Werte erscheinen mit drei gültigen Stellen und rasten beim Ziehen in dieser Auflösung ein; jeder Wert
@@ -1655,9 +1654,7 @@ ist der Code; die Diagrammseite beschreibt [charts.md](../modules/charts.md#verk
 - **Neuzeichnen.** Die Elementtypen geben ihre verknüpften Diagramme aus `Dependents` zurück und setzen
   `HasDependents` (nur die Instanzen, die Sätze anbieten; sie zeichnen für sich, daher behält PowerPoint ihre Form beim
   Verschieben); das Diagramm setzt `DependsOnNeighbours`, es zeichnet aus seinem Element. `ChangeSet` der Engine und die abhängigen Einheiten des
-  COM-Hosts zeichnen das Diagramm dann im Rückgängig-Schritt der Elementänderung neu. Ein Wert des Elements, der sich
-  ändert, weil sich ein *Nachbar* geändert hat (ein über ein Rohr übernommener Volumenstrom), erreicht das Diagramm erst,
-  wenn Element oder Diagramm neu gezeichnet werden (offen, 14.4).
+  COM-Hosts zeichnen das Diagramm dann im Rückgängig-Schritt der Elementänderung neu. Die betroffene Berechnung umfasst verbundene Nachbarn. Ändert sich der Volumenstrom eines Rohrs oder wird seine Verbindung gelöst, aktualisiert sich auch die verknüpfte Pumpenkennlinie (Abschnitt 14.4).
 - **Zeichnen als Bild.** Das verknüpfte Diagramm baut aus dem Satz eine Bildspezifikation (`LinkedFigure`) und zeichnet
   sie mit dem Bildsetzer, daher sind Achsen, Panels, Legende, Teile und Teilformate die von `chart.figure`. Punkte
   werden Ein-Punkt-Reihen mit Marker (der Griff findet den Marker über sein Teilkennzeichen). Lösen speichert genau
@@ -1681,7 +1678,7 @@ ist der Code; die Diagrammseite beschreibt [charts.md](../modules/charts.md#verk
   listet die Sätze der Elemente auf derselben Folie; **Lösen (Werte einfrieren)** ist ausgegraut, wenn das Element fehlt.
 - **Kennlinienparameter.** Kennliniendaten, die keine Elementwerte sind, sind optionale Textparameter des Elements
   (Inspektor, erweitert; standardmäßig leer, eingefügte Elemente tragen also nichts Neues): Pumpe `curveH0`,
-  `curveQmax`, `curveHstat`; Maschine `curveKloss` (M_k/M_N), `curveNmax`; Wärmeerzeuger `curveDesignOutdoor`,
+  `curveQmax`, `curveHstat`, `curveReferenceSpeed`, `curveComparisonSpeed`; Maschine `curveKloss` (M_k/M_N), `curveNmax`; Wärmeerzeuger `curveDesignOutdoor`,
   `curveRoomTemp`, `curveExponent`, `curveOutdoor`.
 
 ### 14.3 Kennlinienfamilien
@@ -1716,29 +1713,14 @@ ist der Code; die Diagrammseite beschreibt [charts.md](../modules/charts.md#verk
   M_N 200 N·m, Eckdrehzahl 3000 min⁻¹: 100 N·m bei 6000 min⁻¹; dreistufiges Getriebe 1500/750/250/83,3 min⁻¹ und
   10/20/60/180 N·m; Heizkurve 55/45 °C, Auslegung −12 °C, +4 °C → θ_VL = 40,10 °C.
 
-### 14.4 Nötige Host-Änderungen und offene Punkte
+### 14.4 Umsetzung verknüpfter Diagramme und offene Punkte
 
-- **`moveHandle` der Engine (hier nicht geändert):** In `EngineApi.MoveHandleCore` sollte der Zweig beim Loslassen
-  `s.Apply("Move handle", d => DocumentHandles.Move(Registry, d, o.Id, key, at, s.Lang))` statt
-  `Edits.Replace(d, Registry.MoveHandle(…))` anwenden (die Prüfung auf ein unverändertes Dokument bleibt:
-  `DocumentHandles.Move` gibt dasselbe Dokument zurück, wenn sich nichts ändert). Die `dependents` des Zustands nennen
-  dann das Diagramm, und die Hosts zeichnen es neu.
-- **COM-Host (hier nicht geändert):** Das Loslassen eines Griffs (`OnSlideController.Handles.cs`, die Stelle mit
-  `ReplaceWithDependents(slide, unit, Edits.Update(unit.Doc, new[] { o.Id }, _ => moved))`) muss `DocumentHandles.Move`
-  auf dem Foliendokument aufrufen (die Objekte der Einheit plus die der anderen Einheiten, wie `WithContext` es baut) und
-  die Objekte übernehmen, die es **in anderen Einheiten geändert** hat (die Pumpe liegt in einer anderen Einheit als ihr
-  Diagramm). `ApplyOutsideOwn` übernimmt heute nur hinzugefügte und entfernte Objekte; es braucht einen dritten Zweig:
-  für jede andere Einheit mit einem Objekt, dessen Instanz sich zwischen vorher und nachher unterscheidet,
-  `SketchUnits.Replace` dieser Einheit mit den geänderten Objekten im selben Rückgängig-Schritt, danach
-  `RedrawDependents`. Derselbe Zweig lässt allgemein Dokumentaktionen wirken, die Nachbarn ändern.
-- **Live-Vorschau eines Griffs:** Die Vorschau von `moveHandle` der Engine und die Ziehvorschau in COM zeigen das Diagramm
-  beim Ziehen unverändert; eine Vorschau würde mit `ValueSolveOptions.Overrides` lösen und den Satz aus dieser Tabelle
-  zeichnen.
-- **Änderungen von Nachbarn:** Ein Wert, den das Element von einem verbundenen Element übernimmt (ein Volumenstrom aus
-  einem Rohr), ändert das Diagramm nur, wenn das Element selbst zur Änderung gehört; eine transitive Regel („Diagramme
-  jedes Elements im Löserumfang der berührten Objekte“) gehört in den Abhängigkeitsdurchgang der Hosts oder der Engine.
+Die Engine berechnet beim Ziehen eines Diagrammgriffs eine Vorschau auf einem temporären Dokument. Beim Loslassen übernimmt sie die Änderungen an Quellelement und Diagramm in einem Rückgängig-Schritt. Ändert sich ein übernommener Wert über ein verbundenes Nachbarelement oder ändert sich die Verbindung selbst, werden die betroffenen verknüpften Diagramme erneut ausgewertet. COM und Web zeigen das aktualisierte Diagramm bereits beim Ziehen. Die [Host-Fähigkeitsmatrix](../hosts/capability-matrix.md) hält die Prüfungen je Host fest.
+
+Kreiselpumpen und Heizungsumwälzpumpen können eine zweite Drehzahlkennlinie an derselben Anlage darstellen. Der Referenzpunkt bleibt bearbeitbar. Der Vergleichsbetriebspunkt ergibt sich aus dem Schnitt von Pumpen- und Anlagenkennlinie. [Drehzahlvergleich bei Pumpen](../modules/charts.md)
+
 - **Nicht umgesetzt:** Fluidtechnik (Verdrängerpumpen haben keine H(Q)-Kennlinie; eine p–Q-Kennlinie mit
   Druckbegrenzungsventil kommt später), das Wirkungsgradkennfeld und die Bilanz aus Last und Erzeugung aus Abschnitt 5,
-  Drehzahländerungen der Pumpe über die Affinitätsgesetze, die PV-Kennlinie bei anderer Einstrahlung und Zelltemperatur
+  die PV-Kennlinie bei anderer Einstrahlung und Zelltemperatur
   (Ziehen von θ und G im Erkunden-Modus), Bode-Griffe, die R statt C ändern, und die Eingabe der Kennlinienparameter in
   der Wertekarte. Abschnitt 7 behält den Plantext zu Calc 5; dieser Abschnitt ist sein Stand.

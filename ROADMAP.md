@@ -3,13 +3,30 @@
 > Status values: **shipped** (tested and documented), **in progress**, **planned**, **proposed**, **blocked**.
 > Detailed scope per module: [specification](docs/en/product/specification.md). German: [docs/de/ROADMAP.md](docs/de/ROADMAP.md).
 
+## Release acceptance for 0.1
+
+The [first-release criteria](docs/en/product/specification.md#12-success-criteria-first-public-release) cover a timed gearbox sketch, native editing, a monochrome technical figure and editing the same file across hosts. Run the three Windows COM scenarios against the installed candidate from Windows PowerShell with PowerPoint closed:
+
+```powershell
+.\tests\powerpoint-com\Invoke-IskScenarios.ps1 -Name release-gearbox,release-figure,release-roundtrip
+```
+
+The Windows desktop run on 2026-12-04 passed all 22 checks. The gearbox took 11.5 seconds of scripted interaction (8 checks). The figure export and the file round trip passed 7 checks each.
+
+- `release-gearbox` measures scripted placement of the specified two shafts, four gears, four bearings, power-flow arrow and labels. It checks the gear pairs, shaft alignment and the side-view switch. Record a separate timed user trial for the one-minute usability criterion.
+- `release-figure` builds a figure with a curved reference numeral and hatching, runs the EPO profile, switches the slide to black and white through the ribbon and exports SVG, PDF and PNG. The PNG check samples the drawing for remaining colour.
+- `release-roundtrip` copies an editable resistor to another slide and reopens its `.pptx` twice. After changing the copy, both the original value and the edited value must persist independently.
+- **Cross-host copy regression under verification.** In the 2026-12-04 run, native PowerPoint copies on different slides could retain the same unit identifier. The COM-only round trip preserved both values, but a document mirror keyed only by that identifier could conflate the copies on exchange. Release acceptance requires independently editing the two units after loading the same file in LibreOffice, saving, and checking both values again in PowerPoint.
+- On the same Windows PowerPoint installation, enabling COM showed one native InventaSketch tab. Disabling COM showed one web tab with “Editor öffnen”. The first locally packaged Office.js build reported its engine ready, listed 1,790 catalog entries and inserted a gear. After duplicating the slide in PowerPoint and saving, both slides contained 256 named native drawing parts without a group. Evidence: `local-resources/20261204-officejs.pptx`. Acceptance of the newer metadata build, PowerPoint in a browser and PowerPoint for Mac remains open. [Host capability matrix](docs/en/hosts/capability-matrix.md)
+- The Windows LibreOffice baseline passed 138 integration checks. The updated extension passed 26 further focused checks including undo and `.odp`/`.pptx` persistence. The macOS and Linux host runs remain open.
+
 ## Phase 0 – Foundation (in progress)
 
 | Item | Outcome | Status |
 |---|---|---|
 | Research | Drawing rules of the offices (DPMA/EPO/PCT/USPTO), tool landscape, host APIs | shipped (docs/en/research) |
 | Repository & governance | README EN/DE, licence, ADRs, contribution rules, CI | in progress |
-| Engine core | Model, geometry, primitives, snapping, hatching, edits/undo, JSON, SVG | in progress (26 tests) |
+| Engine core | Model, geometry, primitives, snapping, hatching, edits/undo, JSON, SVG | implemented and covered by the Core test project |
 | Module contract | `IModule`, `ObjectType`, views, params, anchors, actions, library | in progress |
 
 ## Phase 1 – Quick Sketch MVP
@@ -59,11 +76,7 @@ shipped 2026-11-20 incl. netlist export and a basic rule check (open pins, open 
 
 ## Phase 6 – Systems and domain expansion
 
-Automotive/ADAS/HMI, architecture/floor plans, UML/ER/flow, maps and routes, charts; further modules on demand
-(fluid power, thermodynamics, robotics, chemistry, …). Status: **in progress** — automotive/ADAS/HMI, architecture and
-diagrams, maps and routes (15 types, route stop export) and fluid power (36 types, ISO 1219-style, connection list
-export) shipped 2026-11-20; charts, thermodynamics, robotics, chemistry
-proposed.
+Implemented domains include automotive/ADAS/HMI, architecture, diagrams, maps, fluid power, charts, process and thermal engineering, robotics, energy, building services, optics and switchgear. The [module guides](docs/en/modules/) describe the implemented types and exports. Chemistry remains a proposal.
 
 ## Phase 7 – Advanced platform
 
@@ -486,7 +499,7 @@ in the drawing).
       springs, bearings, motors) with checks.
     - **Calc 4 (done 2026-11-26)** fluid, thermal/process, building services, energy/solar and cross-module chains.
     - **Calc 5 (done 2026-11-26, engine + COM operating-point grips)** linked charts (torque–speed, pump/system, PV I–V, Bode, step response, gear train, heating curve).
-    - **Calc 6 (done 2026-11-26 in engine and COM; own check thresholds open)** engineer extras (tolerance intervals, calculation sheet, sources pane, check settings).
+    - **Calc 6** engineer extras (tolerance intervals, calculation sheet, sources and check settings). User check limits and a relation sources view were added to all three hosts on 2026-12-04.
     **Guiding idea (maintainer 2026-11-25):** sketch fast, but also learn and understand interactively and playfully,
     and draw and compute physically correct and technically precise, with plausibility checks (gentle warnings with
     their rule and source: gear modules that do not match, a fuse below the cable load, a PV string above the
@@ -707,10 +720,9 @@ Still open from this round:
   pseudostates.
 - **Still open:** a Core hook that resizes an object when its neighbour changes (beam diagram box under a wider beam);
   Y–Δ conversion of impedances, AC analysis with several sources or a transformer secondary as the feed; radiometry
-  beyond the sample estimate, system values for three or more lenses or mirrors, gratings at oblique incidence; units
-  kWh/m² and kWh/kWp (PV irradiation and specific yield are entered as full-load hours today); PV yield through the
+  beyond the sample estimate, system values for three or more lenses or mirrors, gratings at oblique incidence; PV yield through the
   inverter into the grid balance; loop impedance of final circuits and real tripping curves; duct circuits against a
-  fan pressure; Ravigneaux torques, bevel pinion on the crown wheel; flowchart decision numbering; LaTeX/matplotlib
+  fan pressure; Ravigneaux torques, bevel pinion on the crown wheel; LaTeX/matplotlib
   execution of the exported chart code (no matplotlib/pdflatex on the build machine or CI); the web add-in inside the
   COM sidebar sees only the shown slide for numbering.
 - Done in a seventh round the same day: stair values with the step rule (`arch.stair.steprule`, [S42]), ramp rise,
@@ -742,10 +754,8 @@ context places, values panel, calculator, code import, select connected, glow, i
 
 - **Checks by eye:** the web add-in's new interaction (bar, pie, halo, handles, value card, calculation sheet) has only
   unit tests – check it in the dev page and in PowerPoint (web). LibreOffice was checked with its own UI smoke tests.
-- **Calc 6:** own thresholds for checks; a separate sources pane (sheet and card name the sources). Mute list, unit
-  preferences and calculation sheet are in COM, web and LibreOffice (2026-11-26).
-- **Calc 5:** live preview of the chart while dragging the operating point; transitive redraw when a value changes
-  through a neighbour; efficiency map, pump affinity laws, PV at other irradiance/temperature.
+- **Calc 6:** COM, web and LibreOffice implement editable limits for supported checks and a sources view for the selected element, alongside muting, unit preferences and the calculation sheet. The [host matrix](docs/en/hosts/capability-matrix.md) records acceptance evidence separately.
+- **Calc 5:** COM and web implement live operating-point previews. Changes to a connected neighbour now invalidate affected linked charts. The process pump and building circulator compare speeds on the same system curve using the [pump affinity laws](docs/en/modules/charts.md). Remaining work includes measured efficiency maps and PV curves at other irradiance and temperature.
 - **Colour by medium and designations:** in COM, web and LibreOffice (2026-11-26); continuation markers on other slides
   update when their unit is redrawn; LibreOffice Draw is not run for continuations yet.
 - **Web:** everything is unit-tested only – check it in the dev page and in PowerPoint (web); new objects from a split
@@ -753,7 +763,7 @@ context places, values panel, calculator, code import, select connected, glow, i
 - **LibreOffice limits (documented):** no drag grips or on-canvas handles (extensions get no mouse moves), no option
   pictograms in dropdowns, empty context places are hidden instead of greyed.
 - **Engine follow-ups:** module types keep their own `view.*` actions (hidden by `Registry.Actions`); Kloss/pump/PV
-  parameters for more element families; cable voltage drop (`elec.cable.drop`), AC impedance and resonance.
+  parameters for more element families. Round six implemented cable voltage drop, single-source AC impedance and resonance.
 
 ### Earlier notes
 

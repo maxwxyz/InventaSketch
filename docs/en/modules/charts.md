@@ -702,6 +702,8 @@ as a dependent, so hosts redraw the chart with every change of the element.
 | Gears and shafts (Mechanical) | Gear train speeds and torques | one bar per shaft for n, T and P |
 | Boiler, heat pump (Building services) | Heating curve | flow and return temperature over the outdoor temperature; design point (grip: enters the flow temperature), current operating point (grip: the outdoor temperature) |
 
+**Comparing pump speeds.** Enter the speed at which the reference curve was measured in **Pump curve reference speed**. Enter a **Comparison speed** or, on a process pump, leave it empty to use the solved shaft speed. With speed ratio *r = n₂/n₁*, the second curve passes through *(rQ, r²H)* for each reference point. Both curves use the same impeller and liquid. The second operating point is the intersection with the same system curve. For example, doubling speed with a nonzero static head generally gives a different flow from twice the original operating flow. If the new shut-off head cannot overcome the static head, the chart reports this. When a reference power is available, the caption gives *r³P* at the corresponding flow *rQ*, assuming constant efficiency. The original point remains draggable. [KSB centrifugal pump lexicon](https://www.ksb.com/en-global/centrifugal-pump-lexicon/article/affinity-laws-1115682)
+
 Actions:
 
 - On the element: **Characteristic chart ▸** (a menu, one command per set) adds a chart linked to that set right of

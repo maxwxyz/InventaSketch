@@ -8,9 +8,7 @@
 
 [English](README.md) · [Spezifikation](docs/de/product/specification.md) · [Architektur](docs/de/architecture/overview.md) · [Roadmap](docs/de/ROADMAP.md) · [Benutzerhandbuch](docs/de/user-guide/README.md)
 
-> **Status: frühe Entwicklung (v0.1).** Engine-Kern, Fachmodule und das Web-Add-in befinden sich im Aufbau.
-> Noch nichts davon ist produktionsreif; was heute tatsächlich funktioniert, zeigen die [Roadmap](docs/de/ROADMAP.md) und die
-> [Host-Fähigkeitsmatrix](docs/de/hosts/capability-matrix.md).
+> **Entwicklungsversion 0.1.** Alle drei Hosts nutzen dieselbe Zeichen-Engine. Für die Windows-Desktop-Erweiterungen gibt es Prüfungen in den echten Anwendungen. Die [Roadmap](docs/de/ROADMAP.md) und die [Host-Fähigkeitsmatrix](docs/de/hosts/capability-matrix.md) führen die offenen Abnahmen auf.
 
 InventaSketch ist ein Werkzeug für schnelles, pragmatisches Prototyping („quick and dirty“) für Ingenieure, Erfinder und
 Fachleute für gewerblichen Rechtsschutz. Ziehen Sie ein Zahnrad, eine Welle, ein Wälzlager, einen Pfeil oder einen
@@ -60,9 +58,9 @@ und monochrom exportieren.
 
 | Host | Plattformen | Status |
 |---|---|---|
-| PowerPoint-COM-Add-in (hat Vorrang, sofern installiert) | Windows | geplant |
-| PowerPoint-Web-Add-in (Office.js, interaktiver Seitenleisten-Editor) | Windows, macOS, Web | in Arbeit |
-| LibreOffice-Erweiterung (Impress, Draw, Calc) | Windows, macOS, Linux | geplant |
+| PowerPoint-COM-Add-in | Windows | Native Formen und Bearbeitung auf der Folie in PowerPoint geprüft. Bei gleichzeitiger Registrierung beider Add-ins war ein Reiter mit den nativen COM-Gruppen sichtbar. |
+| PowerPoint-Web-Add-in (Office.js, interaktiver Seitenleisten-Editor) | Windows, macOS, Web | WebAssembly-Engine und Editor implementiert. Die Abnahme in PowerPoint im Web und auf dem Mac steht aus. |
+| LibreOffice-Erweiterung (Impress, Draw, Calc) | Windows, macOS, Linux | Python-UNO-Erweiterung mit nativen Formen und Seitenleiste unter Windows geprüft. Die Hosttests unter Linux und macOS stehen aus. |
 
 ## Build
 
@@ -84,7 +82,7 @@ src/InventaSketch.Modules.*       Fachmodule (Annotation, Figures, Mechanical, �
 src/InventaSketch.Engine          JSON-Engine-API, gemeinsam für alle Hosts
 hosts/office-web                  PowerPoint-Web-Add-in (WebAssembly-Engine + TypeScript-UI)
 hosts/powerpoint-com              PowerPoint-COM-Add-in (.NET Framework 4.8)
-hosts/libreoffice                 LibreOffice-Erweiterung (geplant)
+hosts/libreoffice                 Python-UNO-Erweiterung und .NET-Engine-Prozess
 tests                             xUnit-Tests; tests/powerpoint-com: PowerPoint-UI-Szenarien
 docs/en, docs/de                  Dokumentation (Englisch maßgeblich, deutsche Übersetzung)
 docs/adr                          Architekturentscheidungen (ADRs)

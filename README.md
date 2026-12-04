@@ -6,9 +6,7 @@
 
 [Deutsch](README.de.md) · [Specification](docs/en/product/specification.md) · [Architecture](docs/en/architecture/overview.md) · [Roadmap](ROADMAP.md) · [User guide](docs/en/user-guide/README.md)
 
-> **Status: early development (v0.1).** The engine core, domain modules and the web add-in are being built.
-> Nothing here is production-ready yet; see the [roadmap](ROADMAP.md) and the [host capability matrix](docs/en/hosts/capability-matrix.md)
-> for what actually works today.
+> **Development version 0.1.** All three hosts use the shared sketch engine. The Windows desktop add-ins have checks in real applications. The [roadmap](ROADMAP.md) and [host capability matrix](docs/en/hosts/capability-matrix.md) track outstanding release checks.
 
 InventaSketch is a quick-and-dirty prototyping tool for engineers, inventors and IP professionals. Drag in a gear,
 a shaft, a bearing, an arrow or a flowchart step, scale it freely, snap it to its neighbours, add lead lines and
@@ -52,9 +50,9 @@ USPTO) and exported in monochrome.
 
 | Host | Platforms | Status |
 |---|---|---|
-| PowerPoint COM add-in (takes precedence when installed) | Windows | planned |
-| PowerPoint web add-in (Office.js, interactive sidebar editor) | Windows, macOS, web | in progress |
-| LibreOffice extension (Impress, Draw, Calc) | Windows, macOS, Linux | planned |
+| PowerPoint COM add-in | Windows | Native shapes and on-slide editing tested in PowerPoint. With both add-ins registered, one tab with the native COM groups was visible. |
+| PowerPoint web add-in (Office.js, interactive sidebar editor) | Windows, macOS, web | WebAssembly engine and editor implemented. Acceptance in PowerPoint on the web and Mac remains open. |
+| LibreOffice extension (Impress, Draw, Calc) | Windows, macOS, Linux | Python-UNO extension with native shapes and sidebar tested on Windows. Linux and macOS host checks remain open. |
 
 ## Build
 
@@ -76,7 +74,7 @@ src/InventaSketch.Modules.*       domain modules (Annotation, Figures, Mechanica
 src/InventaSketch.Engine          JSON engine API shared by all hosts
 hosts/office-web                  PowerPoint web add-in (WebAssembly engine + TypeScript UI)
 hosts/powerpoint-com              PowerPoint COM add-in (.NET Framework 4.8)
-hosts/libreoffice                 LibreOffice extension (planned)
+hosts/libreoffice                 Python-UNO extension and .NET engine process
 tests                             xUnit tests; tests/powerpoint-com: PowerPoint UI scenarios
 docs/en, docs/de                  documentation (English canonical, German translation)
 docs/adr                          architecture decision records

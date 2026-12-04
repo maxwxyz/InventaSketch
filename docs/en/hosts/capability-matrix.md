@@ -5,9 +5,21 @@
 > API facts come from [research/tools-and-host-apis.md](../research/tools-and-host-apis.md); they become
 > "verified" only after an InventaSketch test on the real host.
 
+### Release checks on 2026-12-04
+
+| Capability | PowerPoint COM (Windows) | PowerPoint web add-in | LibreOffice |
+|---|---|---|---|
+| Native drawing, export and persistence | Verified in real PowerPoint. `release-gearbox` passed 8 checks, `release-figure` passed 7 including SVG/PDF/PNG export, and `release-roundtrip` passed 7 including editing a pasted object after reopening. | Reads and writes the `ISK_MODEL_<id>` document-property mirror when the host supports it. Adapter tests use data from real Office files. Copy/paste and reopen in Office.js still require real-host acceptance. | The Windows baseline passed 138 integration checks including `.odp` and `.pptx` reload. Linux and macOS host runs remain open. |
+| Linked-chart operating point | COM implements a live drag preview with the source edit committed on release. | A drag previews the chart in the sidebar stage. Engine and web tests cover the path. | Sidebar editing is available. LibreOffice exposes no overlay drag grip. |
+| Check limits and formula sources | Editable limits and a sources view implemented in the value card. | Editable limits and expandable sources implemented in the value card. | Editable limits and sources implemented in the values panel. |
+
+On the same Windows PowerPoint installation, the standard COM registration showed one native tab. Disabling COM showed one web tab with “Editor öffnen”. The first locally packaged Office.js build reported its engine ready, listed 1,790 catalog entries and inserted a gear. After duplicating the slide in PowerPoint and saving, `local-resources/20261204-officejs.pptx` contained 256 named native gear parts per slide without a group. The newer metadata build, PowerPoint in a browser and PowerPoint for Mac still need separate host runs.
+
+The updated LibreOffice extension passed 26 further focused integration checks, including undo and persistence after reopening `.odp` and `.pptx`. [Roadmap](../../../ROADMAP.md)
+
 | Capability | PowerPoint COM (Win) | PowerPoint web add-in (Win/Mac/Web) | LibreOffice (Win/Mac/Linux) |
 |---|---|---|---|
-| Native rectangles, ellipses, lines, text | verified (2026-11-20, PowerPoint 16.0.20527, smoke test) | not tested (PowerPointApi 1.4) | verified (2026-11-20, LibreOffice 26.8.2.2, Windows, `tests/integration_test.py`: Impress, Draw, Calc) |
+| Native rectangles, ellipses, lines, text | verified (2026-11-20, PowerPoint 16.0.20527, smoke test) | partial on Windows desktop: saved gear contains native lines and ellipses | verified (2026-11-20, LibreOffice 26.8.2.2, Windows, `tests/integration_test.py`: Impress, Draw, Calc) |
 | Native freeform / Bézier | verified (BuildFreeform, smoke test) | unsupported in Office.js → SVG picture or slide injection | verified (`OpenBezierShape`/`ClosedBezierShape`, `PolyLineShape`/`PolyPolygonShape`; curved arrow, gear teeth, numeral leader) |
 | Native arrowheads | verified (curved arrow, smoke test); native for triangle, open, stealth, diamond, oval (tick → open, half → triangle); native heads scale with the line weight only, so the engine uses them only where they reach at least 65 % of its own head size (`DrawPlanBuilder.NativeHeadFits`) and otherwise draws the head as shapes — thin diagram lines and diamonds therefore get drawn heads that match the hollow ones | unsupported in Office.js → explicit geometry | verified (2026-11-20): line-end markers with the engine's head geometry for triangle, open, stealth, diamond, oval (tick → open, half → triangle), registered under OOXML-style names (`msArrowEnd 9 isk` …) so the .pptx export writes native PowerPoint arrowheads (triangle checked in the .pptx); the engine applies the same 65 % rule (`NativeHeadFits`) |
 | Hollow UML heads (`triangleOpen`, `diamondOpen`) | partial: no msoArrowhead equivalent → lowered to a closed freeform without fill, line shortened to its base (verified 2026-11-20: UML generalisation, realisation, aggregation; hollow and filled diamonds equal in size) | partial: rotated Triangle/Diamond geometric shape without fill (PowerPointApi 1.10 rotation; unit-tested plan, not tested on the host) | verified 2026-11-20: lowered by the engine to a closed polygon without fill (UML generalisation) |

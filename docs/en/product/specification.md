@@ -26,8 +26,7 @@ It is **not** a CAD, EDA, BIM, GIS, FEM or multibody-simulation system, and it i
 3. **Native first.** Output is native PowerPoint/LibreOffice shapes where the host allows, so colours, line
    widths, fonts, grouping and position stay editable with the host's own tools. Vector pictures only where a host
    cannot express the geometry, documented per host.
-4. **Interaction on the slide** where the host permits (COM, LibreOffice), with a contextual floating bar and a
-   right-click pie menu; an **interactive preview editor in the sidebar** where it does not (Office web add-in).
+4. **Direct editing in the host.** PowerPoint COM has an on-slide context bar and pie menu. The Office web add-in provides an interactive sidebar editor. LibreOffice combines native selection and context menus with its sidebar.
 5. **Semantics behind the graphics.** A gear knows it is a gear, a lead line knows its part, a wire knows its pins.
    The canonical document model survives in the host document and can be re-opened for editing.
 6. **One engine, three hosts, modular domains.** Shared C# engine; independent domain modules that can be added,
@@ -59,13 +58,12 @@ It is **not** a CAD, EDA, BIM, GIS, FEM or multibody-simulation system, and it i
 
 | Host | Technology | Platforms | Interaction model | Status |
 |---|---|---|---|---|
-| PowerPoint COM add-in | .NET Framework 4.8, in-process engine | Windows | on-slide (overlay, floating bar, pie menu) + sidebar | planned (phase 2) |
+| PowerPoint COM add-in | .NET Framework 4.8, in-process engine | Windows | on-slide overlay, floating bar, pie menu and sidebar | implemented and tested in PowerPoint |
 | PowerPoint web add-in | Office.js + engine as .NET WebAssembly | Windows, macOS, PowerPoint on the web (iPad read-only) | interactive sidebar preview editor; native shapes written to the slide | in progress |
-| LibreOffice extension | Python-UNO `.oxt` + engine as .NET process | Windows, macOS, Linux; Impress, Draw, Calc | on-canvas (mouse/key handlers, overlay layer) + sidebar panel | planned (phase 3) |
+| LibreOffice extension | Python-UNO `.oxt` + engine as .NET process | Windows, macOS, Linux; Impress, Draw, Calc | native shapes, sidebar and host-specific input handlers | tested in LibreOffice on Windows. macOS/Linux acceptance is open. |
 
 **COM precedence:** the web add-in manifest declares `EquivalentAddins` with the COM ProgId
-`InventaSketch.AddIn.Connect`; on Windows, Office hides the web add-in while the COM add-in is installed. Both never
-show duplicate UI. See [ADR-0004](../../adr/0004-com-precedence.md).
+`InventaSketch.AddIn.Connect`. In the Windows mixed-registration test on 2026-12-04 PowerPoint showed one InventaSketch tab with native COM groups. The [host matrix](../hosts/capability-matrix.md) records verification of the behaviour specified in [ADR-0004](../../adr/0004-com-precedence.md).
 
 Capability differences (freeform, arrowheads, pattern fill, overlay, metadata) are maintained in the
 [host capability matrix](../hosts/capability-matrix.md).
@@ -132,7 +130,7 @@ result is never discarded.
 
 ## 6. Module catalogue
 
-Every module supports Quick Sketch first. "Views" lists representations; parameters are optional.
+The modules in sections 6.1–6.12 support Quick Sketch with optional parameters. The catalogue describes product scope. The [module guides](../modules/) list the implemented views, types, calculations and exports.
 
 ### 6.1 Core drawing & annotation (`ann.*`) – in progress
 Lines, polylines, arrows (straight, curved, elbow, double; heads: triangle, open, stealth, diamond, oval, tick,
@@ -175,13 +173,13 @@ Free assembly of gearboxes and drives by drag & drop, free scaling and semantic 
 Beams, rods, trusses, pin/roller/fixed supports, point and distributed loads, moments, centre of gravity,
 springs, dampers, masses, free-body cut boundaries, coordinate systems, shear/moment diagram primitives.
 
-### 6.5 Kinematics & mechanisms (`kin.*`) – planned
+### 6.5 Kinematics & mechanisms (`kin.*`) – in progress
 Links, revolute/prismatic/spherical/cam joints, four-bar, slider-crank, scotch yoke, toggle, cam-follower;
 drag-to-simulate with a 2D constraint solver; joint/angle limits written into the drawing; motion traces and
 ghosting (start/intermediate/end positions as dashed overlays for technical figures); export as slide sequence for
 animation; degree-of-freedom indicator. No dynamics simulation implied.
 
-### 6.6 Electrical & electronics (`elec.*`) – planned
+### 6.6 Electrical & electronics (`elec.*`) – in progress
 IEC-style symbols drawn independently (resistor, capacitor, inductor, diode, LED, transistor, MOSFET, IGBT,
 op-amp, gates, switches, relays, fuses, breakers, RCD, sources, batteries, ground/PE, motors, generators,
 transformers, sensors, actuators, connectors, ECUs); wires snapping to pins, junction dots vs. crossings, net
@@ -189,12 +187,12 @@ labels, buses, orthogonal/45°/free routing; simple ERC (open pins, unconnected 
 outlets, switches, lights, distribution board, circuits on a floor-plan layer; single-line diagrams.
 PCB illustration: board outline, pads, tracks, vias, layers, silkscreen (visual planning only).
 
-### 6.7 Electric machines & drives (`emach.*`) – planned
+### 6.7 Electric machines & drives (`machines.*`) – in progress
 PMSM, EESM, induction (ASM), switched reluctance, axial-flux and radial-flux arrangements, inner/outer rotor;
 stator/rotor cross-sections with slots, windings, magnets, air gap, shaft, housing, cooling; concentric snapping;
 inverter, DC link, battery, gearbox and differential as e-drive assemblies; flux/rotation/torque arrows.
 
-### 6.8 Automotive, ADAS & HMI (`auto.*`) – planned
+### 6.8 Automotive, ADAS & HMI (`auto.*`) – in progress
 Vehicle silhouettes (car, SUV, van, truck, bus, motorcycle, bicycle, trailer; top/side/front/rear), subsystems
 (axles, steering, battery, drive units), humans (standing, walking, seated, hands, gaze), interior/exterior
 interaction zones; roads and lanes (straight, curved, intersections, roundabouts, markings, signs, signals,
@@ -202,25 +200,28 @@ barriers), trajectories with time stamps, corridors, safety distances, conflict 
 (camera, radar, lidar, ultrasonic) with editable fields of view anchored to the vehicle, detections (2D/3D boxes,
 labels, confidence, occupancy grid); HMI: cluster, centre display, HUD, buttons, knobs, screen wireframes and flows.
 
-### 6.9 Architecture & building (`arch.*`) – planned
+### 6.9 Architecture & building (`arch.*`) – in progress
 Walls with draggable endpoints and thickness, joins at corners, rooms from closed wall loops with name/area,
 doors and windows hosted in walls, stairs, columns, furniture, sanitary, kitchen, electrical and HVAC symbols,
 dimensions, levels; optional scale. Not BIM.
 
-### 6.10 Diagrams: UML, ER, flow, systems (`diag.*`) – planned
+### 6.10 Diagrams: UML, ER, flow, systems (`diag.*`) – in progress
 Flowcharts, swimlanes, UML (class, sequence, activity, state, component, deployment, use case), ER (entities,
 attributes, keys, cardinalities), block/architecture diagrams, state machines, data flow; ports, orthogonal routing
 with jump-overs, optional auto-layout that never silently destroys manual placement.
 
-### 6.11 Maps, roads & routes (`map.*`) – planned
+### 6.11 Maps, roads & routes (`map.*`) – in progress
 Schematic maps, roads, routes and waypoints, bus/tram/rail lines and stops, zones and geofences; import of
 GeoJSON/GPX/KML (licence-aware); scale bar.
 
-### 6.12 Data & engineering charts (`chart.*`) – planned
+### 6.12 Data & engineering charts (`chart.*`) – in progress
 XY/line/scatter/bar/area, polar, histograms, characteristic curves (torque–speed, efficiency maps), Bode plots,
 tolerance bands and limits; monochrome-safe series styles; data from CSV/Excel; vector export.
 
-### 6.13 Further domain modules (proposed)
+### 6.13 Further domains
+
+Fluid power, process and thermal engineering, robotics, optics, mathematical geometry and energy already have dedicated modules. The original scope below also includes proposals for further domains.
+
 Fluid power & process (ISO 1219 style hydraulics/pneumatics, P&ID), thermodynamics (cycles, heat exchangers,
 T-s/p-v diagrams), aerodynamics (airfoils, streamlines), acoustics/NVH, tribology & lubrication (oil paths, sumps,
 seals), robotics (arms, frames, reach envelopes, work cells), manufacturing & production (lines, stations, VSM),
@@ -248,7 +249,7 @@ logistics, agriculture, marine & aerospace. Each becomes a module when a concret
   reference numerals, names, quantities and optional parameters), reference sign lists and flow/diagram structures
   (e.g. GraphML, Mermaid). Each exporter is a module extension point and states exactly which semantics it preserves.
 - **Export:** native shapes, SVG, PDF (vector), PNG/TIFF (300–600 dpi, 1-bit option), reference sign list.
-  SVG shipped in core; others planned.
+  Core writes SVG. The Windows COM workflow has exported monochrome SVG, PDF and PNG using PowerPoint. Engine-side PDF and dedicated TIFF/1-bit profiles remain separate work.
 - **Libraries:** user libraries, reusable assemblies, import/export of library packages. Planned.
 
 ## 8. Non-functional requirements

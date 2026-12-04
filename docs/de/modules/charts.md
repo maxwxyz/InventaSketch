@@ -757,6 +757,8 @@ Objekt, daher zeichnen die Hosts es bei jeder Änderung des Elements neu.
 | Zahnräder und Wellen (Mechanik) | Drehzahlen und Momente des Getriebes | ein Balken je Welle für n, M und P |
 | Heizkessel, Wärmepumpe (Gebäudetechnik) | Heizkurve | Vor- und Rücklauftemperatur über der Außentemperatur; Auslegungspunkt (Griff: setzt die Vorlauftemperatur), aktueller Betriebspunkt (Griff: die Außentemperatur) |
 
+**Pumpendrehzahlen vergleichen.** Unter **Bezugsdrehzahl der Pumpenkennlinie** die Drehzahl eintragen, bei der die Referenzkennlinie gemessen wurde. Eine **Vergleichsdrehzahl** eingeben oder bei der Prozesspumpe das Feld leer lassen, um die berechnete Wellendrehzahl zu verwenden. Für das Drehzahlverhältnis *r = n₂/n₁* verläuft die zweite Kennlinie durch *(rQ, r²H)* jedes Referenzpunktes. Beide Kennlinien gelten für dasselbe Laufrad und dieselbe Flüssigkeit. Der neue Betriebspunkt liegt am Schnitt mit derselben Anlagenkennlinie. Bei statischer Förderhöhe ungleich null führt eine verdoppelte Drehzahl deshalb im Allgemeinen zu einem anderen als dem doppelten Betriebsförderstrom. Reicht die Nullförderhöhe bei der Vergleichsdrehzahl nicht aus, zeigt das Diagramm dies an. Ist eine Referenzleistung bekannt, gibt die Bildunterschrift *r³P* beim entsprechenden Förderstrom *rQ* unter Annahme gleichen Wirkungsgrads an. Der ursprüngliche Punkt bleibt ziehbar. [KSB-Kreiselpumpenlexikon](https://www.ksb.com/en-global/centrifugal-pump-lexicon/article/affinity-laws-1115682)
+
 Aktionen:
 
 - Am Element: **Kennlinie ▸** (ein Menü, ein Befehl je Satz) fügt rechts neben dem Element ein damit verknüpftes

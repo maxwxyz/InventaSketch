@@ -31,8 +31,7 @@ Konformitätsprüfung.
 3. **Nativ zuerst.** Die Ausgabe besteht aus nativen PowerPoint-/LibreOffice-Formen, soweit der Host es zulässt, damit
    Farben, Linienstärken, Schriften, Gruppierung und Position mit den Werkzeugen des Hosts bearbeitbar bleiben.
    Vektorgrafiken nur dort, wo ein Host die Geometrie nicht abbilden kann – je Host dokumentiert.
-4. **Interaktion auf der Folie**, wo der Host es erlaubt (COM, LibreOffice), mit kontextbezogener schwebender Leiste und
-   Kreismenü per Rechtsklick; ein **interaktiver Vorschau-Editor in der Seitenleiste**, wo nicht (Office-Web-Add-in).
+4. **Direkte Bearbeitung im Host.** PowerPoint-COM bietet eine Kontextleiste und ein Kreismenü auf der Folie. Das Office-Web-Add-in bietet einen interaktiven Seitenleisten-Editor. LibreOffice kombiniert native Auswahl und Kontextmenüs mit seiner Seitenleiste.
 5. **Semantik hinter der Grafik.** Ein Zahnrad weiß, dass es ein Zahnrad ist, eine Bezugslinie kennt ihr Bauteil, eine
    Leitung kennt ihre Pins. Das kanonische Dokumentmodell bleibt im Host-Dokument erhalten und kann zur Bearbeitung
    wieder geöffnet werden.
@@ -66,13 +65,12 @@ Konformitätsprüfung.
 
 | Host | Technologie | Plattformen | Interaktionsmodell | Status |
 |---|---|---|---|---|
-| PowerPoint-COM-Add-in | .NET Framework 4.8, Engine im Prozess | Windows | auf der Folie (Overlay, schwebende Leiste, Kreismenü) + Seitenleiste | geplant (Phase 2) |
+| PowerPoint-COM-Add-in | .NET Framework 4.8, Engine im Prozess | Windows | Overlay, schwebende Leiste und Kreismenü auf der Folie sowie Seitenleiste | implementiert und in PowerPoint geprüft |
 | PowerPoint-Web-Add-in | Office.js + Engine als .NET-WebAssembly | Windows, macOS, PowerPoint im Web (iPad nur lesend) | interaktiver Vorschau-Editor in der Seitenleiste; native Formen werden auf die Folie geschrieben | in Arbeit |
-| LibreOffice-Erweiterung | Python-UNO-`.oxt` + Engine als .NET-Prozess | Windows, macOS, Linux; Impress, Draw, Calc | auf der Zeichenfläche (Maus-/Tastatur-Handler, Overlay-Ebene) + Seitenleisten-Panel | geplant (Phase 3) |
+| LibreOffice-Erweiterung | Python-UNO-`.oxt` + Engine als .NET-Prozess | Windows, macOS, Linux; Impress, Draw, Calc | native Formen, Seitenleiste und hostspezifische Ereignisverarbeitung | unter Windows in LibreOffice geprüft. Die Abnahme unter macOS und Linux steht aus. |
 
 **COM-Vorrang:** Das Manifest des Web-Add-ins deklariert `EquivalentAddins` mit der COM-ProgId
-`InventaSketch.AddIn.Connect`; unter Windows blendet Office das Web-Add-in aus, solange das COM-Add-in installiert ist.
-Beide zeigen nie doppelte Bedienelemente. Siehe [ADR-0004](../../adr/0004-com-precedence.md).
+`InventaSketch.AddIn.Connect`. Beim Windows-Test am 04.12.2026 mit beiden registrierten Add-ins zeigte PowerPoint einen InventaSketch-Reiter mit nativen COM-Gruppen. Die [Hostmatrix](../hosts/capability-matrix.md) hält die Prüfung des in [ADR-0004](../../adr/0004-com-precedence.md) festgelegten Verhaltens fest.
 
 Unterschiede im Funktionsumfang (Freiform, Pfeilspitzen, Musterfüllung, Overlay, Metadaten) werden in der
 [Host-Fähigkeitsmatrix](../hosts/capability-matrix.md) gepflegt.
@@ -147,7 +145,7 @@ sichtbare Ergebnis wird nie verworfen.
 
 ## 6. Modulkatalog
 
-Jedes Modul unterstützt zuerst Quick Sketch. „Ansichten“ nennt die Darstellungen; Parameter sind optional.
+Die Module in den Abschnitten 6.1–6.12 unterstützen Quick Sketch mit optionalen Parametern. Der Katalog beschreibt den Produktumfang. Die [Modulhandbücher](../modules/) führen die umgesetzten Ansichten, Typen, Berechnungen und Exporte auf.
 
 ### 6.1 Grundlegendes Zeichnen & Beschriftung (`ann.*`) – in Arbeit
 Linien, Polylinien, Pfeile (gerade, gekrümmt, gewinkelt, doppelt; Pfeilspitzen: Dreieck, offen, Stealth, Raute, Oval,
@@ -197,14 +195,14 @@ Freier Aufbau von Getrieben und Antrieben per Drag-and-drop, freiem Skalieren un
 Balken, Stäbe, Fachwerke, Fest-, Los- und Einspannlager, Einzel- und Streckenlasten, Momente, Schwerpunkt, Federn,
 Dämpfer, Massen, Freischnittgrenzen, Koordinatensysteme, Grundelemente für Querkraft- und Momentenverläufe.
 
-### 6.5 Kinematik & Mechanismen (`kin.*`) – geplant
+### 6.5 Kinematik & Mechanismen (`kin.*`) – in Arbeit
 Glieder, Dreh-/Schub-/Kugel-/Kurvengelenke, Viergelenk, Schubkurbel, Kreuzschleife, Kniehebel, Kurvengetriebe mit
 Abtriebsglied; Simulation durch Ziehen mit einem 2D-Constraint-Solver; Gelenk- und Winkelgrenzen, die in die Zeichnung
 eingetragen werden; Bewegungsbahnen und Geisterbilder (Start-/Zwischen-/Endlagen als gestrichelte Überlagerungen für
 technische Abbildungen); Export als Folienfolge für Animationen; Anzeige des Freiheitsgrads. Keine Dynamiksimulation
 impliziert.
 
-### 6.6 Elektrotechnik & Elektronik (`elec.*`) – geplant
+### 6.6 Elektrotechnik & Elektronik (`elec.*`) – in Arbeit
 Unabhängig gezeichnete Symbole im IEC-Stil (Widerstand, Kondensator, Spule, Diode, LED, Transistor, MOSFET, IGBT,
 Operationsverstärker, Gatter, Schalter, Relais, Sicherungen, Leitungsschutzschalter, FI-Schutzschalter, Quellen,
 Batterien, Masse/PE, Motoren, Generatoren, Transformatoren, Sensoren, Aktoren, Steckverbinder, Steuergeräte);
@@ -213,13 +211,13 @@ Leitungsführung; einfacher ERC (offene Pins, nicht verbundene Netze). Hausinsta
 Verteilung, Stromkreise auf einer Grundriss-Ebene; einpolige Übersichtsschaltpläne. Leiterplatten-Illustration:
 Platinenkontur, Pads, Leiterbahnen, Durchkontaktierungen, Lagen, Bestückungsdruck (nur visuelle Planung).
 
-### 6.7 Elektrische Maschinen & Antriebe (`emach.*`) – geplant
+### 6.7 Elektrische Maschinen & Antriebe (`machines.*`) – in Arbeit
 PMSM, EESM, Asynchronmaschine (ASM), geschaltete Reluktanzmaschine, Axialfluss- und Radialfluss-Anordnungen,
 Innen-/Außenläufer; Stator-/Rotorquerschnitte mit Nuten, Wicklungen, Magneten, Luftspalt, Welle, Gehäuse, Kühlung;
 konzentrisches Einrasten; Wechselrichter, Zwischenkreis, Batterie, Getriebe und Differenzial als E-Antriebsbaugruppen;
 Pfeile für Fluss, Drehung und Drehmoment.
 
-### 6.8 Automotive, ADAS & HMI (`auto.*`) – geplant
+### 6.8 Automotive, ADAS & HMI (`auto.*`) – in Arbeit
 Fahrzeugsilhouetten (Pkw, SUV, Transporter, Lkw, Bus, Motorrad, Fahrrad, Anhänger; Drauf-/Seiten-/Front-/Heckansicht),
 Teilsysteme (Achsen, Lenkung, Batterie, Antriebseinheiten), Menschen (stehend, gehend, sitzend, Hände, Blickrichtung),
 Interaktionszonen innen/außen; Straßen und Fahrstreifen (gerade, gekrümmt, Kreuzungen, Kreisverkehre, Markierungen,
@@ -228,26 +226,29 @@ Konfliktpunkte, TTC-Marker; Sensoren (Kamera, Radar, Lidar, Ultraschall) mit bea
 Sichtfeldern, Detektionen (2D-/3D-Boxen, Labels, Konfidenz, Belegungsgitter); HMI: Kombiinstrument, Zentraldisplay,
 HUD, Tasten, Drehsteller, Bildschirm-Wireframes und Bedienabläufe.
 
-### 6.9 Architektur & Bauwesen (`arch.*`) – geplant
+### 6.9 Architektur & Bauwesen (`arch.*`) – in Arbeit
 Wände mit ziehbaren Endpunkten und Dicke, Eckverbindungen, Räume aus geschlossenen Wandzügen mit Name/Fläche, in Wände
 eingesetzte Türen und Fenster, Treppen, Stützen, Möbel, Sanitär-, Küchen-, Elektro- und HLK-Symbole, Bemaßungen,
 Geschosse; optionaler Maßstab. Kein BIM.
 
-### 6.10 Diagramme: UML, ER, Ablauf, Systeme (`diag.*`) – geplant
+### 6.10 Diagramme: UML, ER, Ablauf, Systeme (`diag.*`) – in Arbeit
 Flussdiagramme, Swimlanes, UML (Klassen-, Sequenz-, Aktivitäts-, Zustands-, Komponenten-, Verteilungs-,
 Anwendungsfalldiagramm), ER (Entitäten, Attribute, Schlüssel, Kardinalitäten), Block-/Architekturdiagramme,
 Zustandsautomaten, Datenfluss; Anschlüsse, orthogonale Linienführung mit Kreuzungsbögen, optionales automatisches
 Layout, das manuelle Platzierungen nie stillschweigend zerstört.
 
-### 6.11 Karten, Straßen & Routen (`map.*`) – geplant
+### 6.11 Karten, Straßen & Routen (`map.*`) – in Arbeit
 Schematische Karten, Straßen, Routen und Wegpunkte, Bus-/Straßenbahn-/Bahnlinien und Haltestellen, Zonen und
 Geofences; Import von GeoJSON/GPX/KML (lizenzbewusst); Maßstabsleiste.
 
-### 6.12 Daten- & Ingenieurdiagramme (`chart.*`) – geplant
+### 6.12 Daten- & Ingenieurdiagramme (`chart.*`) – in Arbeit
 XY/Linie/Streuung/Balken/Fläche, Polar, Histogramme, Kennlinien (Drehmoment–Drehzahl, Wirkungsgradkennfelder),
 Bode-Diagramme, Toleranzbänder und Grenzwerte; monochromtaugliche Reihenstile; Daten aus CSV/Excel; Vektorexport.
 
-### 6.13 Weitere Fachmodule (vorgeschlagen)
+### 6.13 Weitere Fachgebiete
+
+Fluidtechnik, Verfahrens- und Wärmetechnik, Robotik, Optik, mathematische Geometrie und Energie haben eigene Module. Der ursprüngliche Umfang enthält auch Vorschläge für weitere Fachgebiete.
+
 Fluidtechnik & Verfahrenstechnik (Hydraulik/Pneumatik im Stil von ISO 1219, R&I-Fließschemata), Thermodynamik
 (Kreisprozesse, Wärmeübertrager, T-s-/p-v-Diagramme), Aerodynamik (Profile, Stromlinien), Akustik/NVH, Tribologie &
 Schmierung (Ölwege, Ölsümpfe, Dichtungen), Robotik (Arme, Koordinatensysteme, Arbeitsräume, Roboterzellen), Fertigung &
@@ -279,7 +280,7 @@ sowie Luft- und Raumfahrt. Jedes davon wird zum Modul, sobald ein konkreter Umfa
   Bezugszeichenlisten sowie Ablauf-/Diagrammstrukturen (z. B. GraphML, Mermaid). Jeder Exporter ist ein
   Erweiterungspunkt der Module und gibt genau an, welche Semantik er erhält.
 - **Export:** native Formen, SVG, PDF (Vektor), PNG/TIFF (300–600 dpi, 1-Bit-Option), Bezugszeichenliste.
-  SVG im Kern ausgeliefert; übrige geplant.
+  Der Kern schreibt SVG. Der Windows-COM-Ablauf hat monochrome SVG-, PDF- und PNG-Dateien mit PowerPoint exportiert. Ein eigener PDF-Writer der Engine und TIFF-/1-Bit-Profile stehen gesondert aus.
 - **Bibliotheken:** Benutzerbibliotheken, wiederverwendbare Baugruppen, Import/Export von Bibliothekspaketen. Geplant.
 
 ## 8. Nichtfunktionale Anforderungen

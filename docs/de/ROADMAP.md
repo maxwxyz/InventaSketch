@@ -5,13 +5,30 @@
 > Statuswerte: **ausgeliefert** (getestet und dokumentiert), **in Arbeit**, **geplant**, **vorgeschlagen**, **blockiert**.
 > Detaillierter Umfang je Modul: [Spezifikation](product/specification.md). Englisch: [ROADMAP.md](../../ROADMAP.md).
 
+## Release-Abnahme für 0.1
+
+Die [Kriterien für die erste Veröffentlichung](product/specification.md#12-erfolgskriterien-erste-öffentliche-version) umfassen die Zeit für eine Getriebeskizze, native Bearbeitung, eine monochrome technische Abbildung und das Bearbeiten derselben Datei in mehreren Hosts. Die drei COM-Szenarien laufen in Windows PowerShell gegen den installierten Kandidaten. PowerPoint muss vor dem Start geschlossen sein.
+
+```powershell
+.\tests\powerpoint-com\Invoke-IskScenarios.ps1 -Name release-gearbox,release-figure,release-roundtrip
+```
+
+Der Windows-Desktop-Lauf vom 04.12.2026 bestand alle 22 Prüfungen. Die Getriebeskizze dauerte bei skriptgesteuerter Bedienung 11,5 Sekunden (8 Prüfungen). Abbildungsexport und Speicherrundlauf bestanden je 7 Prüfungen.
+
+- `release-gearbox` misst das skriptgesteuerte Platzieren der geforderten zwei Wellen, vier Zahnräder, vier Lager, des Leistungsflusspfeils und der Beschriftungen. Es prüft Zahnradpaare, Lage der Bauteile auf den Wellen und den Wechsel zur Seitenansicht. Für das Ein-Minuten-Bedienziel ist zusätzlich die Zeit eines Benutzers zu messen.
+- `release-figure` erstellt eine Abbildung mit gekrümmter Bezugszeichenlinie und Schraffur, führt das EPA-Profil aus, schaltet die Folie im Menüband auf Schwarzweiß und exportiert SVG, PDF und PNG. Die PNG-Prüfung untersucht Stichproben auf verbliebene Farbe.
+- `release-roundtrip` kopiert einen bearbeitbaren Widerstand auf eine andere Folie und öffnet die `.pptx` zweimal erneut. Nach einer Änderung an der Kopie müssen Originalwert und geänderter Wert unabhängig erhalten bleiben.
+- **Hostübergreifender Kopiertest in Nachprüfung.** Im Lauf vom 04.12.2026 konnten native PowerPoint-Kopien auf verschiedenen Folien dieselbe Einheiten-ID behalten. Der COM-interne Speicherrundlauf erhielt beide Werte. Ein allein über diese ID adressierter Dokumentspiegel konnte die Kopien beim Austausch verwechseln. Zur Abnahme gehören unabhängiges Bearbeiten beider Einheiten derselben Datei in LibreOffice, Speichern und Prüfen beider Werte beim erneuten Öffnen in PowerPoint.
+- Auf demselben Windows-Rechner zeigte PowerPoint bei aktiver COM-Registrierung einen nativen InventaSketch-Reiter. Bei deaktivierter COM-Registrierung erschien ein Web-Reiter mit „Editor öffnen“. Das erste lokal paketierte Office.js-Bundle meldete die Engine bereit, zeigte 1.790 Katalogeinträge und fügte ein Zahnrad ein. Nach Duplizieren der Folie in PowerPoint und Speichern enthielten beide Folien je 256 benannte native Zeichnungsteile ohne Gruppe. Belegdatei: `local-resources/20261204-officejs.pptx`. Die Abnahme des neueren Metadaten-Builds sowie die Hostläufe in PowerPoint im Browser und auf dem Mac stehen aus. [Host-Fähigkeitsmatrix](hosts/capability-matrix.md)
+- Der LibreOffice-Grundlauf unter Windows bestand 138 Integrationsprüfungen. Die aktualisierte Erweiterung bestand 26 weitere gezielte Prüfungen einschließlich Rückgängig und `.odp`-/`.pptx`-Speicherung. Die Hostläufe unter macOS und Linux stehen aus.
+
 ## Phase 0 – Grundlagen (in Arbeit)
 
 | Punkt | Ergebnis | Status |
 |---|---|---|
 | Recherche | Zeichnungsvorschriften der Ämter (DPMA/EPA/PCT/USPTO), Werkzeuglandschaft, Host-APIs | ausgeliefert ([docs/en/research](../en/research/); deutsche Kurzfassung: [research/README.md](research/README.md)) |
 | Repository & Governance | README EN/DE, Lizenz, ADRs, Regeln für Beiträge, CI | in Arbeit |
-| Engine-Kern | Modell, Geometrie, Primitive, Einrasten, Schraffur, Bearbeitungen/Rückgängig, JSON, SVG | in Arbeit (26 Tests) |
+| Engine-Kern | Modell, Geometrie, Primitive, Einrasten, Schraffur, Bearbeitungen/Rückgängig, JSON, SVG | implementiert und durch das Core-Testprojekt abgedeckt |
 | Modulvertrag | `IModule`, `ObjectType`, Ansichten, Parameter, Ankerpunkte, Aktionen, Bibliothek | in Arbeit |
 
 ## Phase 1 – Quick-Sketch-MVP
@@ -64,11 +81,7 @@ Maschinen-Modul am 20.11.2026 ausgeliefert, inkl. Netzlisten-Export und einer Gr
 
 ## Phase 6 – Systeme und Erweiterung der Fachgebiete
 
-Automotive/ADAS/HMI, Architektur/Grundrisse, UML/ER/Ablauf, Karten und Routen, Diagramme; weitere Module nach Bedarf
-(Fluidtechnik, Thermodynamik, Robotik, Chemie, …). Status: **in Arbeit** – Fahrzeuge/ADAS/HMI, Architektur und
-Diagramme, Karten und Routen (15 Typen, Export der Routenhalte) sowie Fluidtechnik (36 Typen, nach ISO 1219,
-Export der Verbindungsliste) am 20.11.2026 ausgeliefert; Diagramme/Charts,
-Thermodynamik, Robotik, Chemie vorgeschlagen.
+Implementierte Fachgebiete umfassen Automotive/ADAS/HMI, Architektur, Diagramme, Karten, Fluidtechnik, Charts, Verfahrens- und Wärmetechnik, Robotik, Energie, Gebäudetechnik, Optik und Schaltanlagen. Die [Modulhandbücher](modules/) beschreiben die umgesetzten Typen und Exporte. Chemie ist weiterhin ein Vorschlag.
 
 ## Phase 7 – Erweiterte Plattform
 
@@ -539,7 +552,7 @@ mechanische Parameter als Beschriftung); Winkelmaße behalten ihren Wert (der Wi
     - **Calc 4 (erledigt 26.11.2026)** Fluid, Wärme/Verfahren, Gebäudetechnik, Energie/Solar und modulübergreifende Ketten.
     - **Calc 5 (erledigt 26.11.2026, Engine + COM-Griffe für den Betriebspunkt)** verknüpfte Diagramme (Drehmoment-Drehzahl, Pumpe/Anlage, PV I-U, Bode, Sprungantwort, Getriebeplan,
       Heizkurve).
-    - **Calc 6 (erledigt 26.11.2026 in Engine und COM; eigene Prüfgrenzen offen)** Ingenieur-Extras (Toleranzintervalle, Rechenblatt, Quellenbereich, Prüfeinstellungen).
+    - **Calc 6** Ingenieur-Extras (Toleranzintervalle, Rechenblatt, Quellen und Prüfeinstellungen). Eigene Prüfgrenzen und eine Quellenansicht für Beziehungen wurden am 04.12.2026 in allen drei Hosts ergänzt.
     **Leitbild (Maintainer 25.11.2026):** schnell skizzieren, aber auch interaktiv und spielerisch lernen und verstehen,
     und physikalisch korrekt und technisch präzise zeichnen und rechnen, mit Plausibilitätsprüfungen (behutsame Hinweise
     mit Regel und Quelle: Zahnräder mit unterschiedlichem Modul, Sicherung kleiner als die Leitungslast, PV-Strang über
@@ -790,10 +803,9 @@ Aus dieser Runde noch offen:
 - **Noch offen:** ein Kern-Hook, der ein Objekt mitwachsen lässt, wenn sich sein Nachbar ändert (Kasten der Balkenlinie
   unter einem breiteren Träger); Stern-Dreieck-Umwandlung von Impedanzen, Wechselstromberechnung mit mehreren Quellen
   oder einer Trafo-Sekundärwicklung als Einspeisung; Radiometrie über die Schätzung hinaus, Systemwerte für drei und mehr
-  Linsen oder Spiegel, Gitter bei schrägem Einfall; Einheiten kWh/m² und kWh/kWp (PV-Einstrahlung und spezifischer
-  Ertrag werden heute als Volllaststunden eingegeben); PV-Ertrag über den Wechselrichter in die Netzbilanz;
+  Linsen oder Spiegel, Gitter bei schrägem Einfall; PV-Ertrag über den Wechselrichter in die Netzbilanz;
   Schleifenimpedanz der Endstromkreise und echte Auslösekennlinien; Kanalnetze gegen die Ventilatorpressung;
-  Ravigneaux-Momente, Kegelritzel am Tellerrad; Nummerierung der Entscheidungen im Flussdiagramm; Ausführen des
+  Ravigneaux-Momente, Kegelritzel am Tellerrad; Ausführen des
   exportierten Diagrammcodes mit LaTeX/matplotlib (weder auf dem Build-Rechner noch in der CI vorhanden); das Web-Add-in
   in der COM-Seitenleiste sieht beim Nummerieren nur die angezeigte Folie.
 - Am selben Tag in einer siebten Runde erledigt: Treppenwerte mit Schrittmaßregel (`arch.stair.steprule`, [S42]),
@@ -829,10 +841,8 @@ Schein, Einfügestellen). Noch offen:
 - **Sichtprüfung:** die neue Bedienung im Web-Add-in (Leiste, Kreismenü, Schein, Griffe, Wertekarte, Rechenblatt) hat
   nur Unit-Tests – in der Entwicklerseite und in PowerPoint (Web) prüfen. LibreOffice wurde mit seinen eigenen
   UI-Smoke-Tests geprüft.
-- **Calc 6:** eigene Grenzwerte für Prüfungen; ein eigener Quellenbereich (Rechenblatt und Karte nennen die Quellen).
-  Stummschalten, Einheitenvorlieben und Rechenblatt gibt es in COM, Web und LibreOffice (26.11.2026).
-- **Calc 5:** Live-Vorschau des Diagramms beim Ziehen des Betriebspunkts; transitives Neuzeichnen, wenn sich ein Wert
-  über einen Nachbarn ändert; Wirkungsgradkennfeld, Affinitätsgesetze, PV bei anderer Einstrahlung/Temperatur.
+- **Calc 6:** COM, Web und LibreOffice bieten änderbare Grenzwerte für unterstützte Prüfungen, eine Quellenansicht zum ausgewählten Element sowie Stummschalten, Einheitenvorlieben und Rechenblatt. Die [Hostmatrix](hosts/capability-matrix.md) führt die Abnahmenachweise gesondert auf.
+- **Calc 5:** COM und Web implementieren die Live-Vorschau beim Ziehen des Betriebspunkts. Ändert sich ein verbundenes Nachbarelement, werden die betroffenen verknüpften Diagramme neu ausgewertet. Prozess- und Heizungsumwälzpumpen vergleichen Drehzahlen anhand der [Affinitätsgesetze](modules/charts.md) an derselben Anlagenkennlinie. Offen sind unter anderem gemessene Wirkungsgradkennfelder und PV-Kennlinien bei anderer Einstrahlung und Temperatur.
 - **Farbe nach Medium und Bezeichnungen:** in COM, Web und LibreOffice (26.11.2026); Fortsetzungsmarken auf anderen
   Folien aktualisieren sich, wenn ihre Einheit neu gezeichnet wird; LibreOffice Draw ist für Fortsetzungen noch nicht
   ausgeführt.
@@ -842,8 +852,7 @@ Schein, Einfügestellen). Noch offen:
   keine Mausbewegungen), keine Options-Piktogramme in Klapplisten, leere Kontextplätze werden ausgeblendet statt
   ausgegraut.
 - **Engine-Nacharbeit:** Modultypen behalten ihre eigenen `view.*`-Aktionen (von `Registry.Actions` ausgeblendet);
-  Kloss-/Pumpen-/PV-Parameter für weitere Elementfamilien; Spannungsfall auf Kabeln (`elec.cable.drop`),
-  Wechselstrom-Impedanz und Resonanz.
+  Kloss-/Pumpen-/PV-Parameter für weitere Elementfamilien. Runde sechs umfasst den Spannungsfall auf Kabeln, Wechselstrom-Impedanz bei einer Quelle und Resonanz.
 
 ### Frühere Notizen
 

@@ -1280,8 +1280,7 @@ voltage is called *U*.
   "Mute" link, the ⚠ badge shows for warnings too; Values ▸ "Show values in" offers preferred units for pressure,
   speed of rotation, energy and power (presentation tags `ISK_MUTED`, `ISK_UNITS`). Scenarios `calc-sheet`,
   `check-settings`.
-- **Open (Calc 6):** user limits for checks (own thresholds), a separate sources pane (the sheet and the card name the
-  sources), the same UI in the web add-in and LibreOffice (engine methods exist).
+- On 2026-12-04 the COM and web value cards and the LibreOffice values panel gained editable limits for supported checks and a relation sources view. The engine exposes `checkLimits`, `setCheckThreshold` and `valueSources`. Host acceptance is recorded in the [capability matrix](../hosts/capability-matrix.md).
 - **Decision on standard series (E series), 2026-11-26:** InventaSketch ships no E-series or other preferred-number
   tables: they are table content of IEC 60063 [S5], and CLAUDE.md forbids copying standard tables. Values are shown with
   three significant digits and snap to that resolution when dragged; a user can type any value. If a series is wanted
@@ -1582,8 +1581,7 @@ reference; the chart side is described in [charts.md](../modules/charts.md#linke
 - **Redraw.** The element types return their linked charts from `Dependents` and set `HasDependents` (only the
   instances that offer sets; they render on their own, so PowerPoint keeps their shape when they are moved); the chart
   sets `DependsOnNeighbours`, it renders from its element. The engine's `ChangeSet` and the COM host's dependent units then redraw the chart in the
-  undo step of the element's change. A value of the element that changes because a *neighbour* changed (a flow passed
-  on through a pipe) does not reach the chart until the element or the chart is redrawn (open, 14.4).
+  undo step of the element's change. The affected solver scope includes connected neighbours, so changing a pipe flow or removing its connection also updates the linked pump chart (section 14.4).
 - **Rendering as a figure.** The linked chart builds a figure specification from the set (`LinkedFigure`) and draws it
   with the figure composer, so axes, panels, legend, parts and part looks are those of `chart.figure`. Points become
   one-point series with a marker (the grip finds the marker by its part tag). Unlink stores exactly this specification
@@ -1604,7 +1602,7 @@ reference; the chart side is described in [charts.md](../modules/charts.md#linke
   no chart type is registered. The charts' **Link to element ▸** (`chart.link`) lists the sets of the elements on the
   same slide; **Unlink (freeze values)** is greyed out when the element is missing.
 - **Curve parameters.** Curve data that are no element values are optional text parameters of the element (inspector,
-  advanced; empty by default so inserted elements carry nothing new): pump `curveH0`, `curveQmax`, `curveHstat`;
+  advanced; empty by default so inserted elements carry nothing new): pump `curveH0`, `curveQmax`, `curveHstat`, `curveReferenceSpeed`, `curveComparisonSpeed`;
   machine `curveKloss` (T_k/T_N), `curveNmax`; heat generator `curveDesignOutdoor`, `curveRoomTemp`, `curveExponent`,
   `curveOutdoor`.
 
@@ -1640,27 +1638,14 @@ reference; the chart side is described in [charts.md](../modules/charts.md#linke
   100 N·m at 6000 min⁻¹; three-stage train 1500/750/250/83.3 min⁻¹ and 10/20/60/180 N·m; heating curve 55/45 °C,
   −12 °C design, +4 °C → θ_F = 40.10 °C.
 
-### 14.4 Host changes needed and open points
+### 14.4 Linked-chart implementation and remaining work
 
-- **Engine `moveHandle` (not changed here):** in `EngineApi.MoveHandleCore` the release branch should apply
-  `s.Apply("Move handle", d => DocumentHandles.Move(Registry, d, o.Id, key, at, s.Lang))` instead of
-  `Edits.Replace(d, Registry.MoveHandle(…))` (the unchanged-document check stays: `DocumentHandles.Move` returns the
-  same document when nothing changes). The state's `dependents` then name the chart, so hosts redraw it.
-- **COM host (not changed here):** the handle drop (`OnSlideController.Handles.cs`, the release that calls
-  `ReplaceWithDependents(slide, unit, Edits.Update(unit.Doc, new[] { o.Id }, _ => moved))`) must call
-  `DocumentHandles.Move` on the slide document (the unit's objects plus the other units, as `WithContext` builds it)
-  and take over the objects it **changed in other units** (the pump lives in another unit than its chart).
-  `ApplyOutsideOwn` takes over only added and removed objects today; it needs a third branch: for every other unit with
-  an object whose instance differs between before and after, `SketchUnits.Replace` that unit with the changed objects,
-  in the same undo step, followed by `RedrawDependents`. The same branch makes document actions that change
-  neighbours work generally.
-- **Live preview of a grip:** the engine's `moveHandle` preview and the COM drag preview show the chart unchanged while
-  dragging; a preview would solve with `ValueSolveOptions.Overrides` and render the set from that table.
-- **Neighbour changes:** a value the element takes over from a connected element (a flow from a pipe) changes the chart
-  only when the element itself is in the change; a transitive dependent rule ("charts of every element in the solver
-  scope of the touched objects") belongs to the hosts' or the engine's dependents pass.
+The engine previews a dragged chart grip against a temporary document. On release it applies the changes to the source element and its chart in one undo step. Linked charts are invalidated when a relevant value changes through a connected neighbour, including changes to the connections themselves. COM and web display the updated chart while dragging. The [host capability matrix](../hosts/capability-matrix.md) records test coverage for the individual hosts.
+
+Centrifugal pumps and heating circulators can display a second speed curve against the same system. The reference point remains editable and the comparison point follows from the intersection of the two curves. [Pump speed comparison](../modules/charts.md)
+
 - **Not done:** Fluid (displacement pumps have no H(Q) curve; a p–Q curve with the relief valve is a later item), the
-  efficiency map and the load/generation balance of section 5, speed changes of the pump by the affinity laws, the PV
+  efficiency map and the load/generation balance of section 5, the PV
   curve at other irradiance and cell temperature (Explore drag of θ and G), Bode grips that change R instead of C, and
   the inspector entry of curve parameters on the card. Section 7 keeps the Calc 5 plan text; this section is its
   status.
