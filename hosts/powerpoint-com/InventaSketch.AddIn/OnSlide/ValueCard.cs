@@ -57,7 +57,7 @@ namespace InventaSketch.AddIn.OnSlide
             try
             {
                 card.PlaceAt(at);
-                if (owner != IntPtr.Zero) card.ShowDialog(new Owner(owner)); else card.ShowDialog();
+                if (owner != IntPtr.Zero) card.ShowDialog(new WindowOwner(owner)); else card.ShowDialog();
                 return card._calculator;
             }
             finally
@@ -486,9 +486,9 @@ namespace InventaSketch.AddIn.OnSlide
             else Run(() => _actions.Preview(key, double.NaN)); // NaN: no preview, the stored values again
         }
 
-        private sealed class Owner : IWin32Window
+        private sealed class WindowOwner : IWin32Window
         {
-            public Owner(IntPtr handle) => Handle = handle;
+            public WindowOwner(IntPtr handle) => Handle = handle;
             public IntPtr Handle { get; }
         }
     }

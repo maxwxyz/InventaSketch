@@ -42,6 +42,23 @@
   title bars of the prompt and the about dialog, the ribbon's About button and collapsed tools group, and is the web
   host's application icon.
 
+## Editing and sharing presentations
+
+- The sidebar and queued placement or editing commands belong to the PowerPoint window and slide that started them.
+  Switching windows or slides cancels stale edits. A compatibility finding opens the original shape even after slides
+  have been reordered.
+- The document mirror can recover a damaged shape payload when its saved model matches the drawing. PowerPoint copies
+  can share internal identifiers. The patent check lists each physical copy, and numbering asks the user to resolve
+  ambiguous identifiers before changing any reference numbers.
+- Replacing a drawing keeps the previous shapes until the replacement has rendered. Native line opacity and
+  per-object formatting survive grouped rendering. Switching decimal separators preserves the surrounding character formatting.
+- Exporting selected slides to PPTX keeps the models on the selected slides, including legacy web drawings, and
+  removes the embedded model records belonging to excluded slides from the exported file.
+  If two independently edited copies still share a model ID and both are inside manual PowerPoint groups, the
+  export names the affected drawing. Ungroup those copies and save the presentation once to give them separate model records.
+- Clean slides checks the selected scope before changing its models. If a drawing sits inside a manual PowerPoint
+  group or its model cannot be read, the report identifies the slide and shape so the user can resolve it.
+
 ## On-slide interaction (slice 2)
 
 `OnSlide/OnSlideController` adds interaction directly on the slide, following patterns proven in Slidemax:
@@ -268,7 +285,8 @@ loads it into the sidebar with its views; rotating it in the sidebar (`rotate90`
 **For users:** `scripts\package-com.ps1` (also run by `scripts\build.ps1`) builds `dist\InventaSketch-AddIn` and
 `dist\InventaSketch-AddIn-<version>.zip`: unzip, close PowerPoint, double-click `Install.cmd`; remove with
 `Uninstall.cmd`. The package contains the Release binaries, the sidebar editor (`AddIn\App`) and the
-registration scripts.
+registration scripts. Updates stage the binaries and sidebar before replacing the installed files. If registration
+fails, the installer restores the previous files. Close PowerPoint before installing or uninstalling.
 
 **Start time and protection against disabling.** Office measures the start time of add-ins and disables slow ones,
 resetting their registration on the way. The module library (about 0.7 s of cold JIT) is therefore built on a worker

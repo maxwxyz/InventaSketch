@@ -43,6 +43,21 @@ namespace InventaSketch.AddIn.Tests
         }
 
         [Fact]
+        public void NestedAssemblyKeepsEachMembersIndividualPartEdits()
+        {
+            var doc = SketchDocument.Create();
+            doc = Edits.Add(doc, doc.Pages[0].Id, new SketchObject { Id = "a", GroupId = "g" }, new SketchObject { Id = "b", GroupId = "g" });
+            var before = L();
+            var folded = NativeFormat.FoldOwners(doc, new (string?, string?, Look, Look)[] {
+                ("a", "left", before, L(line: "#ff0000")), ("a", "right", before, L(line: "#0000ff")),
+                ("b", null, before, before),
+            });
+            Assert.Equal("#ff0000", folded.Get("a")!.Parts!["left"].Style!.Stroke);
+            Assert.Equal("#0000ff", folded.Get("a")!.Parts!["right"].Style!.Stroke);
+            Assert.Null(folded.Get("b")!.Style);
+        }
+
+        [Fact]
         public void UnchangedShapesGiveNoOverride()
         {
             var a = L();

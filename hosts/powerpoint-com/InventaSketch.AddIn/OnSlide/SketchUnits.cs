@@ -30,10 +30,11 @@ namespace InventaSketch.AddIn.OnSlide
     internal static class SketchUnits
     {
         public const string BoundsTag = "ISK_BOUNDS";
+        public const string RotationTag = "ISK_ROTATION";
 
         public static bool IsUnit(PowerPoint.Shape s)
         {
-            try { return !string.IsNullOrEmpty(s.Tags["ISK_ID"]) && !string.IsNullOrEmpty(s.Tags["ISK_MODEL"]); }
+            try { return !string.IsNullOrEmpty(s.Tags["ISK_ID"]) && !string.IsNullOrEmpty(s.Tags["ISK_MODEL"]) || DocumentMirror.ParseName(s.Name) is not null; }
             catch { return false; }
         }
 
@@ -41,18 +42,54 @@ namespace InventaSketch.AddIn.OnSlide
         /// Joins a tag value that the Office web add-in split into chunks: KEY, KEY_2 … KEY_n plus KEY_N = n (see
         /// <c>chunkTag</c> in hosts/office-web/src/office/powerpoint.ts); a single tag is returned as it is.
         /// </summary>
-        internal static string? JoinChunks(Func<string, string?> read, string key)
+        internal static string? JoinChunks(Func<string, string?> read, string key, int tagCount = int.MaxValue)
         {
             var first = read(key);
             if (string.IsNullOrEmpty(first)) return first;
-            if (!int.TryParse(read(key + "_N"), System.Globalization.NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) || n < 2) return first;
+            var count = read(key + "_N");
+            if (string.IsNullOrEmpty(count)) return first;
+            if (!int.TryParse(count, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) || n < 1 || n > tagCount) return null;
             var sb = new System.Text.StringBuilder(first);
-            for (var i = 2; i <= n; i++) sb.Append(read(key + "_" + i.ToString(CultureInfo.InvariantCulture)) ?? "");
+            for (long i = 2; i <= n; i++)
+            {
+                var part = read(key + "_" + i.ToString(CultureInfo.InvariantCulture));
+                if (string.IsNullOrEmpty(part)) return null;
+                sb.Append(part);
+            }
             return sb.ToString();
         }
 
         /// <summary>The unit model payload of a shape (joined when the web add-in stored it in chunks).</summary>
-        public static string ModelTag(PowerPoint.Shape s) => JoinChunks(k => s.Tags[k], "ISK_MODEL") ?? "";
+        public static string ModelTag(PowerPoint.Shape s) => JoinChunks(k => s.Tags[k], "ISK_MODEL", s.Tags.Count) ?? "";
+
+        // CompactOf may include another unit as a docking target. Preserve the resolved line points and their
+        // attachment IDs, but a native edit or redraw of the line must never draw or transform that target.
+        internal static SketchDocument? OwnedModel(string? payload, string id, string? type)
+        {
+            if (string.IsNullOrEmpty(payload)) return null;
+            try
+            {
+                var doc = DocumentJson.FromCompact(payload!);
+                if (doc.Pages?.Count != 1 || doc.Pages[0].Order is null || doc.Objects is null) return null;
+                var page = doc.Pages[0];
+                if (page.Order.Any(key => key is null || !doc.Objects.TryGetValue(key, out var o) || o?.Id != key)) return null;
+                var ordered = doc.ObjectsOn(page).ToList();
+                var own = ordered.Where(o => o.Id == id).ToList();
+                if (own.Count == 0)
+                {
+                    own = ordered.Where(o => o.GroupId == id).ToList();
+                    if (own.Count < 2) return null;
+                }
+                if (own.Count == 0 || (!string.IsNullOrEmpty(type) && own[0].Type != type)) return null;
+                if (own.Count == doc.Objects.Count) return doc;
+                var objects = own.ToDictionary(o => o.Id, o => o.IsPointGeometry && o.Attach is not null
+                    ? o with { Points = doc.ResolvePoints(o) } : o, StringComparer.Ordinal);
+                return doc with { Objects = objects, Pages = new[] { doc.Pages[0] with { Order = own.Select(o => o.Id).ToArray() } } };
+            }
+            catch (Exception ex) when (ex is FormatException || ex is System.IO.IOException ||
+                ex is System.IO.InvalidDataException || ex is System.Text.Json.JsonException ||
+                ex is InvalidOperationException || ex is ArgumentException || ex is NullReferenceException) { return null; }
+        }
 
         public static string FormatBounds(PowerPoint.Shape s) =>
             string.Join(";", new[] { s.Left, s.Top, s.Width, s.Height }.Select(v => v.ToString("R", CultureInfo.InvariantCulture)));
@@ -66,22 +103,18 @@ namespace InventaSketch.AddIn.OnSlide
             if (!IsUnit(s)) return null;
             try
             {
-                var doc = DocumentJson.FromCompact(ModelTag(s));
+                var named = DocumentMirror.ParseName(s.Name);
+                var id = named?.Id ?? s.Tags["ISK_ID"];
+                var type = named?.Type ?? s.Tags["ISK_TYPE"];
+                var doc = DocumentMirror.TagsMatch(id, type, s.Tags["ISK_ID"], s.Tags["ISK_TYPE"]) ? OwnedModel(ModelTag(s), id, type) : null;
+                if (doc is null && DocumentMirror.RestoreVisible(s)) doc = OwnedModel(ModelTag(s), id, type);
+                if (doc is null) return null;
                 var cur = new System.Drawing.RectangleF(s.Left, s.Top, s.Width, s.Height);
-                var parts = (s.Tags[BoundsTag] ?? "").Split(';');
-                if (parts.Length == 4 && parts.All(p => float.TryParse(p, NumberStyles.Float, CultureInfo.InvariantCulture, out _)))
-                {
-                    var o = parts.Select(p => float.Parse(p, CultureInfo.InvariantCulture)).ToArray();
-                    double sx = o[2] > 0.01 ? cur.Width / o[2] : 1, sy = o[3] > 0.01 ? cur.Height / o[3] : 1;
-                    var ids = doc.Objects.Keys.ToList();
-                    var pivot = new Vec2(o[0] / Geo.PtPerMm, o[1] / Geo.PtPerMm);
-                    if (Math.Abs(sx - 1) > 1e-4 || Math.Abs(sy - 1) > 1e-4) doc = Edits.Scale(doc, ids, pivot, sx, sy);
-                    var delta = new Vec2((cur.X - o[0]) / Geo.PtPerMm, (cur.Y - o[1]) / Geo.PtPerMm);
-                    if (delta.Length > 1e-6) doc = Edits.Move(doc, ids, delta);
-                }
+                var stored = DocumentMirror.ParseTagBounds(s.Tags[BoundsTag]);
+                if (stored is not null) doc = Reconcile(doc, stored, cur, DocumentMirror.TagRotation(s.Tags[RotationTag], s.Tags[BoundsTag]), s.Rotation);
                 // Formatting done with PowerPoint's own tools (colours, line weight, fonts) becomes part of the model.
                 doc = NativeFormat.Fold(s, doc);
-                return new SketchUnit(s, s.Tags["ISK_ID"], doc, cur);
+                return new SketchUnit(s, id, doc, cur);
             }
             catch (Exception ex)
             {
@@ -90,12 +123,29 @@ namespace InventaSketch.AddIn.OnSlide
             }
         }
 
-        public static List<SketchUnit> All(PowerPoint.Slide slide, string? exceptId = null)
+        internal static SketchDocument Reconcile(SketchDocument doc, float[] from, System.Drawing.RectangleF to, float? drawnAngle, float angle)
+        {
+            var ids = doc.Objects.Keys.ToList();
+            double sx = from[2] > 0.01 ? to.Width / from[2] : 1, sy = from[3] > 0.01 ? to.Height / from[3] : 1;
+            if (Math.Abs(sx - 1) > 1e-4 || Math.Abs(sy - 1) > 1e-4)
+                doc = Edits.Scale(doc, ids, new Vec2(from[0] / Geo.PtPerMm, from[1] / Geo.PtPerMm), sx, sy);
+            var delta = new Vec2((to.X - from[0]) / Geo.PtPerMm, (to.Y - from[1]) / Geo.PtPerMm);
+            if (delta.Length > 1e-6) doc = Edits.Move(doc, ids, delta);
+            if (drawnAngle is float baseline)
+            {
+                var rotation = ((angle - baseline + 540) % 360 + 360) % 360 - 180;
+                if (Math.Abs(rotation) > 0.001)
+                    doc = Edits.Rotate(doc, ids, new Vec2((to.X + to.Width / 2) / Geo.PtPerMm, (to.Y + to.Height / 2) / Geo.PtPerMm), rotation);
+            }
+            return doc;
+        }
+
+        public static List<SketchUnit> All(PowerPoint.Slide slide, string? exceptId = null, int? exceptShape = null)
         {
             var list = new List<SketchUnit>();
             foreach (PowerPoint.Shape s in slide.Shapes)
             {
-                if (!IsUnit(s) || s.Tags["ISK_ID"] == exceptId) continue;
+                if ((exceptShape.HasValue && s.Id == exceptShape) || !IsUnit(s) || s.Tags["ISK_ID"] == exceptId) continue;
                 var u = Read(s);
                 if (u is not null) list.Add(u);
             }
@@ -107,17 +157,18 @@ namespace InventaSketch.AddIn.OnSlide
         /// neighbour-dependent objects (<see cref="ObjectType.DependsOnNeighbours"/>: wall joints, openings in walls) are
         /// rendered with the other units of the slide as context; the stored model stays the unit's own.
         /// </summary>
-        public static PowerPoint.Shape? Draw(PowerPoint.Slide slide, Registry registry, SketchDocument doc, Lang lang, int? zOrder = null)
+        public static PowerPoint.Shape? Draw(PowerPoint.Slide slide, Registry registry, SketchDocument doc, Lang lang, int? zOrder = null, int? replacingShape = null)
         {
             var ids = doc.ObjectsOn(doc.Pages[0]).Select(o => o.Id).ToList();
             if (ids.Count == 0) return null;
             // The slide-wide style (black and white, line group) applies to every unit drawn on the slide.
             doc = SlideStyle.Apply(slide, doc);
             // One unit: all objects of the model belong together (make them an assembly if there are several).
-            if (ids.Count > 1 && doc.Objects.Values.Select(o => o.GroupId).Distinct().Count() != 1)
+            var group = doc.Get(ids[0])?.GroupId;
+            if (ids.Count > 1 && (group is null || ids.Any(id => doc.Get(id)?.GroupId != group)))
                 doc = Edits.Group(doc, ids);
             // The context keeps the slide's stacking order (a new unit is on top): wires drawn later hop over earlier ones.
-            var context = NeedsContext(registry, doc) ? WithContext(doc, All(slide), zOrder ?? int.MaxValue) : doc;
+            var context = NeedsContext(registry, doc) ? WithContext(doc, All(slide, exceptShape: replacingShape), zOrder ?? int.MaxValue) : doc;
             var session = new EditorSession("com", registry, context, lang);
             // Names that belong together across slides: designations found on other slides become continuation markers.
             var keys = Continuations.Keys(registry, doc, lang);
@@ -131,13 +182,22 @@ namespace InventaSketch.AddIn.OnSlide
             PowerPoint.Shape? result = null;
             foreach (var unit in plan.Units)
             {
+                // Neighbours affect geometry. Persist only the objects owned by this drawing.
+                if (!ReferenceEquals(context, doc)) unit.Payload = EngineApi.CompactOf(doc, doc.Pages[0], unit.ObjectIds);
                 result = renderer.DrawUnit(unit);
                 if (result is null) continue;
-                // The context only shapes the drawing; the stored model holds the unit's own objects.
-                if (!ReferenceEquals(context, doc)) result.Tags.Add("ISK_MODEL", EngineApi.CompactOf(doc, doc.Pages[0], unit.ObjectIds));
-                result.Tags.Add(BoundsTag, FormatBounds(result));
-                Continuations.Tag(result, keys);
-                NativeFormat.Snapshot(result);
+                try
+                {
+                    result.Tags.Add(BoundsTag, FormatBounds(result));
+                    result.Tags.Add(RotationTag, result.Rotation.ToString("R", CultureInfo.InvariantCulture));
+                    Continuations.Tag(result, keys);
+                    NativeFormat.Snapshot(result);
+                }
+                catch
+                {
+                    result.Delete();
+                    throw;
+                }
             }
             return result;
         }
@@ -308,12 +368,30 @@ namespace InventaSketch.AddIn.OnSlide
             => (a is null || a.Count == 0) ? (b is null || b.Count == 0) : b is not null && a.SequenceEqual(b);
 
         /// <summary>The same model with new object/group ids (copies must never share ids), optionally moved.</summary>
-        public static SketchDocument WithNewIds(SketchDocument doc, Vec2 offset)
+        public static SketchDocument WithNewIds(SketchDocument doc, Vec2 offset, bool preserveMetadata = false)
         {
             var page = doc.Pages[0];
             var ids = page.Order.ToList();
-            var (dup, _) = Edits.Duplicate(doc, page.Id, ids, offset);
-            return Edits.Remove(dup, ids);
+            var (dup, fresh) = Edits.Duplicate(doc, page.Id, ids, offset);
+            var copied = Edits.Remove(dup, ids);
+            var newIds = ids.Zip(fresh, (old, next) => (old, next)).ToDictionary(k => k.old, k => k.next);
+            var objects = copied.Objects.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+            foreach (var id in ids)
+            {
+                var original = doc.Get(id)!;
+                var copy = copied.Get(newIds[id])!;
+                // A physical PowerPoint copy already exists. Giving it unique IDs must preserve its patent
+                // numerals and links to the rest of the slide. An explicit Duplicate keeps the engine's defaults.
+                if (preserveMetadata)
+                    copy = copy with { Ref = original.Ref, Attach = original.Attach?.Select(a => a is not null && newIds.TryGetValue(a.ObjectId, out var target)
+                            ? a with { ObjectId = target } : a).ToArray(),
+                        Released = original.Released?.Select(r => newIds.TryGetValue(r, out var target) ? target : r).ToArray() };
+                if (copy.Type == Characteristics.ChartTypeId && Characteristics.TryParseLink(copy.Str(Characteristics.LinkParam, ""), out var source, out var set)
+                    && newIds.TryGetValue(source, out var mapped))
+                    copy = copy.WithParam(Characteristics.LinkParam, Characteristics.Link(mapped, set));
+                objects[copy.Id] = copy;
+            }
+            return copied with { Objects = objects };
         }
 
         /// <summary>True if another shape on the slide carries the same unit id (PowerPoint copy/paste or Ctrl+drag).</summary>
@@ -332,14 +410,33 @@ namespace InventaSketch.AddIn.OnSlide
         {
             var z = unit.Shape.ZOrderPosition;
             var alias = DocumentMirror.Alias(unit.Shape.Name);
-            unit.Shape.Delete();
-            var shape = Draw(slide, registry, doc, lang, z);
-            if (shape is not null)
+            return StageReplacement(() => Draw(slide, registry, doc, lang, z, unit.Shape.Id), shape =>
             {
-                if (alias is not null) shape.Name += "@" + alias;
-                while (shape.ZOrderPosition > z) shape.ZOrder(Office.MsoZOrderCmd.msoSendBackward);
+                if (alias is not null)
+                {
+                    shape.Name += "@" + alias;
+                    DocumentMirror.MarkLeaves(shape, shape.Name, ModelTag(shape));
+                }
+                // The old drawing still occupies z. Removing it places the new drawing at exactly z.
+                while (shape.ZOrderPosition > z + 1) shape.ZOrder(Office.MsoZOrderCmd.msoSendBackward);
+            }, unit.Shape.Delete, shape => shape.Delete());
+        }
+
+        internal static T? StageReplacement<T>(Func<T?> draw, Action<T> place, Action removeOriginal, Action<T> discard) where T : class
+        {
+            var replacement = draw();
+            if (replacement is null) return null;
+            try
+            {
+                place(replacement);
+                removeOriginal();
+                return replacement;
             }
-            return shape;
+            catch
+            {
+                discard(replacement);
+                throw;
+            }
         }
     }
 }

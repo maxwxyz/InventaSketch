@@ -299,7 +299,7 @@ namespace InventaSketch.AddIn.OnSlide
                     {
                         _haloPending = false;
                         if (_view is { } v && HaloWanted) RedrawOverlay(v);
-                    });
+                    }, fromView: false); // redraw the current view, even if the selection changed while this was pending
                 }
                 return null;
             }

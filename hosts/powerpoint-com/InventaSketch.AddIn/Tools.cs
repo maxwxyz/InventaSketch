@@ -58,15 +58,19 @@ namespace InventaSketch.AddIn
                     Visit(s, range =>
                     {
                         var text = range.Text ?? "";
-                        var result = Regex.Replace(text, @"\d+(?:[.,]\d+)+", m => SwitchNumber(m.Value, separator, other));
-                        if (result == text) return;
-                        // Replace run by run so formatting stays; numbers inside one run are the common case.
+                        var touched = false;
                         foreach (Match m in Regex.Matches(text, @"\d+(?:[.,]\d+)+"))
                         {
                             var replacement = SwitchNumber(m.Value, separator, other);
-                            if (replacement != m.Value) range.Characters(m.Index + 1, m.Length).Text = replacement;
+                            for (var i = 0; i < m.Length; i++)
+                            {
+                                if (m.Value[i] == replacement[i]) continue;
+                                // Replacing the entire number flattens its individual character formatting.
+                                range.Characters(m.Index + i + 1, 1).Text = replacement[i].ToString();
+                                touched = true;
+                            }
                         }
-                        changed++;
+                        if (touched) changed++;
                     });
             Log.Info($"Decimal separator '{separator}': {changed} text(s) changed");
             return changed;
@@ -146,19 +150,20 @@ namespace InventaSketch.AddIn
         {
             if (app.Windows.Count == 0) return;
             var presentation = app.ActivePresentation;
-            var numbers = SelectedSlides(app);
-            if (numbers.Count == 0) return;
+            var slides = SelectedSlides(app);
+            if (slides.Count == 0) return;
+            var ids = slides.Select(s => s.SlideID).ToArray();
             using var dialog = new SaveFileDialog
             {
                 Filter = german ? "PowerPoint-Präsentation (*.pptx)|*.pptx|PDF (*.pdf)|*.pdf" : "PowerPoint presentation (*.pptx)|*.pptx|PDF (*.pdf)|*.pdf",
-                FileName = DefaultName(presentation.Name, numbers, german),
+                FileName = Path.GetFileNameWithoutExtension(DefaultName(presentation.Name, slides.Select(s => s.SlideIndex).ToArray(), german)),
                 InitialDirectory = string.IsNullOrEmpty(presentation.Path) ? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) : presentation.Path,
                 OverwritePrompt = true,
             };
             if (dialog.ShowDialog() != DialogResult.OK) return;
             var path = dialog.FileName;
             var pdf = path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
-            if (Produce(app, numbers, Path.GetDirectoryName(path)!, pdf ? null : Path.GetFileName(path), pdf ? Path.GetFileName(path) : null) == 0) return;
+            if (TryProduce(presentation, ids, Path.GetDirectoryName(path)!, pdf ? null : Path.GetFileName(path), pdf ? Path.GetFileName(path) : null, german) == 0) return;
             if (pdf) System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
             else app.Presentations.Open(path);
             Log.Info("Slides saved to " + path);
@@ -171,15 +176,17 @@ namespace InventaSketch.AddIn
         public static void SendSlides(PowerPoint.Application app, bool german)
         {
             if (app.Windows.Count == 0) return;
-            var numbers = SelectedSlides(app);
-            if (numbers.Count == 0) return;
+            var presentation = app.ActivePresentation;
+            var slides = SelectedSlides(app);
+            if (slides.Count == 0) return;
+            var ids = slides.Select(s => s.SlideID).ToArray();
+            var name = Path.GetFileNameWithoutExtension(DefaultName(presentation.Name, slides.Select(s => s.SlideIndex).ToArray(), german));
             var format = AskFormat(german);
             if (format is null) return;
-            var name = Path.GetFileNameWithoutExtension(DefaultName(app.ActivePresentation.Name, numbers, german));
             var folder = Path.Combine(Path.GetTempPath(), "InventaSketch-Send-" + Guid.NewGuid().ToString("N").Substring(0, 8));
             Directory.CreateDirectory(folder);
             string? pptx = format is "pptx" or "both" ? name + ".pptx" : null, pdf = format is "pdf" or "both" ? name + ".pdf" : null;
-            var count = Produce(app, numbers, folder, pptx, pdf);
+            var count = TryProduce(presentation, ids, folder, pptx, pdf, german);
             if (count == 0) return;
             var files = new[] { pptx, pdf }.Where(f => f is not null).Select(f => Path.Combine(folder, f!)).Where(File.Exists).ToList();
             var subject = name;
@@ -237,34 +244,48 @@ namespace InventaSketch.AddIn
             return pdf.Checked ? "pdf" : both.Checked ? "both" : "pptx";
         }
 
-        /// <summary>Copies the presentation, keeps only the given slides and saves .pptx and/or .pdf into the folder. Returns the slide count.</summary>
-        private static int Produce(PowerPoint.Application app, IReadOnlyList<int> slideIndices, string folder, string? pptx, string? pdf)
+        private static int TryProduce(PowerPoint.Presentation presentation, IReadOnlyCollection<int> slideIds, string folder, string? pptx, string? pdf, bool german)
         {
-            var presentation = app.ActivePresentation;
-            var ids = new HashSet<int>(slideIndices.Select(i => presentation.Slides[i].SlideID));
-            var temp = Path.Combine(Path.GetTempPath(), "inventasketch-" + Guid.NewGuid().ToString("N") + ".pptx");
-            presentation.SaveCopyAs(temp);
-            try
-            {
-                var copy = app.Presentations.Open(temp, Office.MsoTriState.msoFalse, Office.MsoTriState.msoFalse, Office.MsoTriState.msoFalse);
-                try
-                {
-                    for (var i = copy.Slides.Count; i >= 1; i--)
-                        if (!ids.Contains(copy.Slides[i].SlideID)) copy.Slides[i].Delete();
-                    if (pptx is not null) copy.SaveAs(Path.Combine(folder, pptx));
-                    if (pdf is not null) copy.SaveAs(Path.Combine(folder, pdf), PowerPoint.PpSaveAsFileType.ppSaveAsPDF);
-                    return copy.Slides.Count;
-                }
-                finally
-                {
-                    copy.Close();
-                }
-            }
+            try { return Produce(presentation, slideIds, folder, pptx, pdf, german); }
             catch (Exception ex)
             {
                 Log.Error("Produce slides", ex);
                 MessageBox.Show(ex.Message, "InventaSketch", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return 0;
+            }
+        }
+
+        /// <summary>Copies the presentation, keeps only the given slides and saves .pptx and/or .pdf into the folder. Returns the slide count.</summary>
+        internal static int Produce(PowerPoint.Presentation presentation, IReadOnlyCollection<int> slideIds, string folder, string? pptx, string? pdf, bool german)
+        {
+            var ids = new HashSet<int>(slideIds);
+            if (ids.Count == 0) return 0;
+            var temp = Path.Combine(Path.GetTempPath(), "inventasketch-" + Guid.NewGuid().ToString("N") + ".pptx");
+            try
+            {
+                presentation.SaveCopyAs(temp, PowerPoint.PpSaveAsFileType.ppSaveAsOpenXMLPresentation);
+                var copy = presentation.Application.Presentations.Open(temp, Office.MsoTriState.msoFalse, Office.MsoTriState.msoFalse, Office.MsoTriState.msoFalse);
+                try
+                {
+                    for (var i = copy.Slides.Count; i >= 1; i--)
+                        if (!ids.Contains(copy.Slides[i].SlideID)) copy.Slides[i].Delete();
+                    if (copy.Slides.Count != ids.Count) throw new InvalidOperationException(
+                        german
+                            ? "Die Folienauswahl hat sich geändert. Bitte erneut auswählen."
+                            : "The selected slides have changed. Please select them again.");
+                    if (pptx is not null)
+                    {
+                        OnSlide.DocumentMirror.Write(copy);
+                        copy.SaveAs(Path.Combine(folder, pptx), PowerPoint.PpSaveAsFileType.ppSaveAsOpenXMLPresentation);
+                    }
+                    if (pdf is not null) copy.SaveAs(Path.Combine(folder, pdf), PowerPoint.PpSaveAsFileType.ppSaveAsPDF);
+                    return copy.Slides.Count;
+                }
+                finally
+                {
+                    try { copy.Saved = Office.MsoTriState.msoTrue; }
+                    finally { copy.Close(); }
+                }
             }
             finally
             {
@@ -294,15 +315,15 @@ namespace InventaSketch.AddIn
         }
 
         /// <summary>Indices of the selected slides (thumbnails), else the slide shown in the window.</summary>
-        private static List<int> SelectedSlides(PowerPoint.Application app)
+        private static List<PowerPoint.Slide> SelectedSlides(PowerPoint.Application app)
         {
-            var list = new List<int>();
+            var list = new List<PowerPoint.Slide>();
             try
             {
                 var window = app.ActiveWindow;
                 if (window.Selection.Type == PowerPoint.PpSelectionType.ppSelectionSlides)
-                    foreach (PowerPoint.Slide s in window.Selection.SlideRange) list.Add(s.SlideIndex);
-                else if (window.View.Slide is PowerPoint.Slide slide) list.Add(slide.SlideIndex);
+                    foreach (PowerPoint.Slide s in window.Selection.SlideRange) list.Add(s);
+                else if (window.View.Slide is PowerPoint.Slide slide) list.Add(slide);
             }
             catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidCastException)
             {
@@ -345,7 +366,7 @@ namespace InventaSketch.AddIn
                 if (!includeUnits && !string.IsNullOrEmpty(s.Tags["ISK_ID"])) return;
                 if (s.Type == Office.MsoShapeType.msoGroup)
                 {
-                    foreach (PowerPoint.Shape c in s.GroupItems) Visit(c, action, includeUnits: true);
+                    foreach (PowerPoint.Shape c in s.GroupItems) Visit(c, action, includeUnits);
                     return;
                 }
                 if (s.HasTable == Office.MsoTriState.msoTrue)

@@ -23,20 +23,17 @@ namespace InventaSketch.AddIn.OnSlide
     /// </summary>
     internal sealed partial class OnSlideController
     {
-        private (string SlideKey, int Tick, ValueLevel Level)? _levelCache;
+        private (PowerPoint.Slide? Slide, int Tick, ValueLevel Level)? _levelCache;
 
         /// <summary>The value level of the presentation (cached briefly: the bar asks on every show).</summary>
         internal ValueLevel Level()
         {
             var slide = CurrentSlide();
-            string key;
-            try { key = slide is null ? "" : slide.SlideID.ToString(System.Globalization.CultureInfo.InvariantCulture); }
-            catch { key = ""; }
-            if (_levelCache is { } c && c.SlideKey == key && unchecked(Environment.TickCount - c.Tick) < 1500) return c.Level;
+            if (_levelCache is { } c && Equals(c.Slide, slide) && unchecked(Environment.TickCount - c.Tick) < 1500) return c.Level;
             PowerPoint.Presentation? presentation = null;
             try { presentation = _app.ActivePresentation; } catch { /* no presentation */ }
             var level = ValueLevelSetting.Read(presentation, slide);
-            _levelCache = (key, Environment.TickCount, level);
+            _levelCache = (slide, Environment.TickCount, level);
             return level;
         }
 
@@ -255,7 +252,7 @@ namespace InventaSketch.AddIn.OnSlide
             var sources = ValueSources.For(table, new[] { id }, lang);
             using var dialog = new LimitsAndSourcesDialog(lang, selected, sources, doc.Settings,
                 updated => StoreThresholds(presentation, updated));
-            dialog.ShowDialog();
+            dialog.ShowDialog(new TextPrompt.Owner(new IntPtr(_app.ActiveWindow.HWND)));
         }
 
         private void StoreThresholds(PowerPoint.Presentation presentation, DocumentSettings settings)
@@ -294,7 +291,18 @@ namespace InventaSketch.AddIn.OnSlide
             try
             {
                 if (ComputeCalcSheet(objectIds) is not { } sheet) return;
-                CalcSheetDialog.Show(_lang(), sheet.Rows, sheet.Scope, sheet.Rows.Count == 0 ? null : cells => InsertCalcTable(cells, sheet.Anchor), null);
+                var owner = new TextPrompt.Owner(new IntPtr(_app.ActiveWindow.HWND));
+                CalcSheetDialog.Show(_lang(), sheet.Rows, sheet.Scope, sheet.Rows.Count == 0 ? null : cells =>
+                {
+                    if (_disposed) return;
+                    if (!Equals(CurrentSlide(), sheet.Slide))
+                    {
+                        TextPrompt.Warn(T("Return to the original slide to insert this table.",
+                            "Wechseln Sie zur ursprünglichen Folie, um diese Tabelle einzufügen."), owner.Handle);
+                        return;
+                    }
+                    InsertCalcTable(sheet.Slide, cells, sheet.Anchor);
+                }, owner);
             }
             catch (Exception ex)
             {
@@ -310,7 +318,7 @@ namespace InventaSketch.AddIn.OnSlide
         {
             if (ComputeCalcSheet(null) is not { } sheet) return "";
             var lang = _lang();
-            if (insert && sheet.Rows.Count > 0) InsertCalcTable(CalcSheet.TableCells(sheet.Rows, lang), sheet.Anchor);
+            if (insert && sheet.Rows.Count > 0) InsertCalcTable(sheet.Slide, CalcSheet.TableCells(sheet.Rows, lang), sheet.Anchor);
             return mode switch
             {
                 "markdown" => CalcSheet.Markdown(sheet.Rows, lang),
@@ -320,7 +328,7 @@ namespace InventaSketch.AddIn.OnSlide
             };
         });
 
-        private (IReadOnlyList<CalcSheetRow> Rows, string Scope, System.Drawing.RectangleF Anchor)? ComputeCalcSheet(IReadOnlyList<string>? objectIds)
+        private (IReadOnlyList<CalcSheetRow> Rows, string Scope, System.Drawing.RectangleF Anchor, PowerPoint.Slide Slide)? ComputeCalcSheet(IReadOnlyList<string>? objectIds)
         {
             {
                 var slide = CurrentSlide();
@@ -346,16 +354,15 @@ namespace InventaSketch.AddIn.OnSlide
                 Log.Info("Calculation sheet: " + rows.Count + " rows (" + scope + ")");
                 var anchor = (selected.Count > 0 ? selected : units).Select(u => u.BoundsPt).DefaultIfEmpty(new System.Drawing.RectangleF(50, 50, 0, 0))
                     .Aggregate(System.Drawing.RectangleF.Union);
-                return (rows, scope, anchor);
+                return (rows, scope, anchor, slide);
             }
         }
 
         /// <summary>The sheet as an annotation table right of <paramref name="anchorPt"/> (or below it near the slide edge).</summary>
-        private void InsertCalcTable(string cells, System.Drawing.RectangleF anchorPt)
+        private void InsertCalcTable(PowerPoint.Slide slide, string cells, System.Drawing.RectangleF anchorPt)
         {
-            var slide = CurrentSlide();
             var registry = _registry();
-            if (slide is null || registry.Item("ann.table") is not { } item) return;
+            if (registry.Item("ann.table") is not { } item) return;
             var lines = cells.Split('\n').Length;
             var size = new Size2(150, Math.Max(12, 6.5 * lines));
             var setup = _app.ActivePresentation.PageSetup;
@@ -419,6 +426,7 @@ namespace InventaSketch.AddIn.OnSlide
             if (_unit is null || _mode != Mode.Armed) return false;
             if (!ReferenceEquals(_badgeDoc, _unit.Doc))
             {
+                if (_inHook) return false; // the next UI refresh can read the slide and solve the badge
                 _badgeDoc = _unit.Doc;
                 _badgeConflict = false;
                 try

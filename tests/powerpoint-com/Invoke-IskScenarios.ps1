@@ -44,12 +44,13 @@ if ($Single) {
     }
     finally {
         # A PowerPoint that was open before the run is never closed.
-        if (-not $foreign) { Stop-IskSession $S -StartedHere | Out-Null }
+        if (-not $foreign) { Stop-IskSession $S -StartedHere -WaitInParent | Out-Null }
     }
     $failures = @(if ($S) { $S.Failures })
     if ($err) { $failures += "error: $err" }
     New-Item -ItemType Directory -Force $dir | Out-Null
-    [pscustomobject]@{ Passed = $(if ($S) { $S.Passes } else { 0 }); Failures = $failures; Foreign = $foreign } |
+    [pscustomobject]@{ Passed = $(if ($S) { $S.Passes } else { 0 }); Failures = $failures; Foreign = $foreign;
+        HostProcessId = $S.HostProcessId; HostStartTicks = $S.HostStartTicks } |
         ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $dir 'result.json')
     exit $failures.Count
 }
@@ -75,11 +76,22 @@ $results = @()
 foreach ($f in $selected) {
     Write-Host "== $($f.BaseName)" -ForegroundColor Cyan
     powershell -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Single $f.BaseName -OutDir $OutDir
-    for ($i = 0; $i -lt 120 -and (Get-Process POWERPNT -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
-    $running = [bool](Get-Process POWERPNT -ErrorAction SilentlyContinue)
+    $scenarioExit = $LASTEXITCODE
     $resultFile = Join-Path (Join-Path $OutDir $f.BaseName) 'result.json'
     $r = if (Test-Path $resultFile) { Get-Content $resultFile -Raw | ConvertFrom-Json } else { [pscustomobject]@{ Passed = 0; Failures = @('no result'); Foreign = $false } }
+    for ($i = 0; !$r.Foreign -and $i -lt 120 -and (Get-Process POWERPNT -ErrorAction SilentlyContinue); $i++) {
+        if ($i -eq 12 -and $r.HostProcessId) {
+            $hostProcess = Get-Process -Id $r.HostProcessId -ErrorAction SilentlyContinue
+            if ($hostProcess -and $hostProcess.ProcessName -eq 'POWERPNT' -and $hostProcess.StartTime.ToUniversalTime().Ticks -eq $r.HostStartTicks -and $hostProcess.MainWindowTitle -eq 'PowerPoint') {
+                [void]$hostProcess.CloseMainWindow()
+            }
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    $running = [bool](Get-Process POWERPNT -ErrorAction SilentlyContinue)
     $failures = @($r.Failures | Where-Object { $_ })
+    if ($scenarioExit -ne 0 -and !$failures.Count) { $failures += "scenario process exited with $scenarioExit" }
+    if ($running -and !$r.Foreign) { $failures += 'PowerPoint did not exit after the scenario' }
     $results += [pscustomobject]@{
         Scenario = $f.BaseName
         Result   = if ($failures.Count) { 'FAIL' } else { 'ok' }
@@ -94,4 +106,5 @@ foreach ($f in $selected) {
 Write-Host ''
 $results | Format-Table Scenario, Result, Passed, Failed, Details -AutoSize -Wrap | Out-String -Width 200 | Write-Host
 Write-Host "Screenshots: $OutDir"
+if ($results.Count -lt $selected.Count) { Write-Host "Only $($results.Count) of $($selected.Count) scenarios ran." }
 exit (@($results | Where-Object Result -ne 'ok').Count)

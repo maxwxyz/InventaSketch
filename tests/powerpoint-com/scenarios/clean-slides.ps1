@@ -16,3 +16,13 @@ $after = (@(Get-IskShapes $S) | ForEach-Object { Get-IskModel $_ }) -join ' '
 Assert-Isk $S ($after -notmatch '0;1.2' -and $after -match 'chart\.xy') 'the values are no longer the original ones'
 Assert-Isk $S ($report -match '1') 'the report counts the cleaned element'
 Save-IskShot $S '1-cleaned'
+
+$ordinaryChart = $addin.Insert('chart.line')
+$beforeBlockedClean = Get-IskModel $S.Slide.Shapes.Item($ordinaryChart)
+$resistor = $addin.Insert('elec.resistor')
+$decoration = $S.Slide.Shapes.AddShape(1, 5, 6, 10, 12)
+$outer = $S.Slide.Shapes.Range([string[]]@($resistor, $decoration.Name)).Group()
+$outer.Name = 'manually grouped drawing'
+$blocked = $addin.CleanSlides('slide', 'normalised', 7)
+Assert-Isk $S ($blocked -match 'manually grouped drawing') 'cleaning identifies the manual group that contains sketch data'
+Assert-Isk $S ((Get-IskModel $S.Slide.Shapes.Item($ordinaryChart)) -ceq $beforeBlockedClean) 'cleaning stops before changing an eligible chart when another model is inaccessible'

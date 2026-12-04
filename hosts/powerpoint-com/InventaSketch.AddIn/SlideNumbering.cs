@@ -19,6 +19,61 @@ namespace InventaSketch.AddIn
     /// </summary>
     internal static class SlideNumbering
     {
+        internal static readonly I18nText CopyNotice = new(
+            "Several shapes share an element ID. Select the copied shape individually so it gets its own ID, then number the parts again.",
+            "Mehrere Formen haben dieselbe Element-ID. Wählen Sie die kopierte Form einzeln aus, damit sie eine eigene ID erhält. Starten Sie die Nummerierung dann erneut.");
+
+        internal static bool HasCopies(IEnumerable<SketchUnit> units)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            return units.SelectMany(u => u.Objects).Any(o => !seen.Add(o.Id));
+        }
+
+        internal sealed record PhysicalPage(SketchDocument Doc, IReadOnlyDictionary<string, (SketchUnit Unit, string OriginalId)> Owners,
+            IReadOnlyCollection<string> AmbiguousIds);
+
+        /// <summary>A read-only model for checking the slide. Each physical shape contributes its own objects even before
+        /// PowerPoint's native copy gets new model IDs. References within a copied group follow its own targets.</summary>
+        internal static PhysicalPage Inspect(IReadOnlyList<SketchUnit> units)
+        {
+            var owners = new Dictionary<string, (SketchUnit, string)>(StringComparer.Ordinal);
+            var models = new List<SketchUnit>();
+            var ambiguous = new HashSet<string>(units.SelectMany(u => u.Objects).GroupBy(o => o.Id)
+                .Where(g => g.Skip(1).Any()).Select(g => g.Key), StringComparer.Ordinal);
+            foreach (var unit in units)
+            {
+                // Neither twin claims the shared public ID. A lead from a third shape cannot identify its physical target.
+                var map = unit.Objects.Where(o => ambiguous.Contains(o.Id)).ToDictionary(o => o.Id, _ => Ids.New("o"), StringComparer.Ordinal);
+                string Id(string old) => map.TryGetValue(old, out var replacement) ? replacement : old;
+                var groups = unit.Objects.Where(o => map.ContainsKey(o.Id) && o.GroupId is not null)
+                    .Select(o => o.GroupId!).Distinct().ToDictionary(g => g, _ => Ids.New("g"));
+                var objects = new List<SketchObject>();
+                foreach (var original in unit.Objects)
+                {
+                    var o = original;
+                    if (map.Count != 0)
+                    {
+                        o = o with { Id = Id(o.Id),
+                            GroupId = o.GroupId is not null && groups.TryGetValue(o.GroupId, out var group) ? group : o.GroupId,
+                            Attach = o.Attach?.Select(a => a is null ? null : a with { ObjectId = Id(a.ObjectId) }).ToArray(),
+                            Released = o.Released?.Select(Id).ToArray() };
+                        if (o.Type == Characteristics.ChartTypeId && Characteristics.TryParseLink(Characteristics.LinkOf(o), out var source, out var set) && map.ContainsKey(source))
+                            o = o.WithParam(Characteristics.LinkParam, Characteristics.Link(Id(source), set));
+                    }
+                    owners.Add(o.Id, (unit, original.Id));
+                    objects.Add(o);
+                }
+                if (map.Count == 0) models.Add(unit);
+                else
+                {
+                    var doc = unit.Doc with { Objects = objects.ToDictionary(o => o.Id),
+                        Pages = unit.Doc.Pages.Select(p => p with { Order = p.Order.Select(Id).ToArray() }).ToArray() };
+                    models.Add(new SketchUnit(unit.Shape, unit.Id, doc, unit.BoundsPt));
+                }
+            }
+            return new PhysicalPage(SketchUnits.Combined(models), owners, ambiguous);
+        }
+
         /// <summary>The slide as one page for the page commands: every unit's objects (slide size) with the units' reference lists.</summary>
         public static SketchDocument SlideDoc(PowerPoint.Slide slide, IReadOnlyList<SketchUnit> units)
         {
@@ -63,15 +118,16 @@ namespace InventaSketch.AddIn
         /// <summary>The numerals of slide <paramref name="slideIndex"/> (its units) as another page; null without any.</summary>
         internal static OtherPage? Of(int slideIndex, IReadOnlyList<SketchUnit> units)
         {
-            var page = OtherPage.Of(slideIndex.ToString(System.Globalization.CultureInfo.InvariantCulture), SketchUnits.Combined(units));
+            var page = OtherPage.Of(slideIndex.ToString(System.Globalization.CultureInfo.InvariantCulture), Inspect(units).Doc);
             return page.Numerals.Count > 0 ? page : null;
         }
 
         /// <summary>The page commands of the slide (empty without parts); whether they apply depends on this slide only.</summary>
-        public static IReadOnlyList<PageCommand> Commands(Registry registry, PowerPoint.Slide slide)
+        public static IReadOnlyList<PageCommand> Commands(Registry registry, PowerPoint.Slide slide, out bool ambiguous)
         {
             var units = SketchUnits.All(slide);
-            if (units.Count == 0) return Array.Empty<PageCommand>();
+            ambiguous = HasCopies(units);
+            if (units.Count == 0 || ambiguous) return Array.Empty<PageCommand>();
             var doc = SlideDoc(slide, units);
             return PageActions.For(registry, doc, doc.Pages[0].Id);
         }
@@ -84,10 +140,11 @@ namespace InventaSketch.AddIn
         {
             var units = SketchUnits.All(slide);
             if (units.Count == 0) return 0;
+            if (HasCopies(units)) throw new InvalidOperationException(CopyNotice.Get(lang));
             var doc = SlideDoc(slide, units);
             var ran = PageActions.Run(registry, doc, doc.Pages[0].Id, actionId, lang, OtherSlides(slide));
             if (ReferenceEquals(ran, doc)) return 0;
-            var (changed, added) = Split(doc, ran, units);
+            var (changed, added) = Split(doc, ran, units, lang);
             if (changed.Count == 0 && added.Count == 0) return 0;
             app.StartNewUndoEntry();
             var before = new List<SketchDocument>();
@@ -109,16 +166,16 @@ namespace InventaSketch.AddIn
         }
 
         /// <summary>
-        /// What a page command changed: per unit the ids of its objects that changed (a twin unit with the same objects counts
-        /// once), and the objects it added (in the command's order).
+        /// What a page command changed: each modified object has exactly one physical unit. A new number's attachment can
+        /// only store a model ID, so ambiguous native copies must acquire unique IDs before writing any results.
         /// </summary>
-        internal static (List<(SketchUnit Unit, List<string> Ids)> Changed, List<SketchObject> Added) Split(SketchDocument before, SketchDocument after, IEnumerable<SketchUnit> units)
+        internal static (List<(SketchUnit Unit, List<string> Ids)> Changed, List<SketchObject> Added) Split(SketchDocument before, SketchDocument after, IReadOnlyList<SketchUnit> units, Lang lang = Lang.En)
         {
+            if (HasCopies(units)) throw new InvalidOperationException(CopyNotice.Get(lang));
             var changed = new List<(SketchUnit, List<string>)>();
-            var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var unit in units)
             {
-                var ids = unit.Doc.Objects.Keys.Where(k => seen.Add(k) && after.Get(k) is { } a && before.Get(k) is { } b && !ReferenceEquals(a, b) && !Equals(a, b)).ToList();
+                var ids = unit.Doc.Objects.Keys.Where(k => after.Get(k) is { } a && before.Get(k) is { } b && !ReferenceEquals(a, b) && !Equals(a, b)).ToList();
                 if (ids.Count > 0) changed.Add((unit, ids));
             }
             var page = after.Pages[0];

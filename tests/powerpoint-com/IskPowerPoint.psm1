@@ -10,6 +10,7 @@ if (-not ('IskTest.Native' -as [type])) {
     Add-Type -Namespace IskTest -Name Native -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr hwnd, out uint processId);
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, System.UIntPtr extra);
 [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, System.UIntPtr extra);
 '@
@@ -33,6 +34,14 @@ function Get-IskApp {
     try { [Runtime.InteropServices.Marshal]::GetActiveObject('PowerPoint.Application') } catch { $null }
 }
 
+# Checks that call managed add-in code in the automation process need the same assembly resolution as PowerPoint.
+function Import-IskNativeChecks {
+    $bin = Join-Path $script:RepoRoot 'tests\InventaSketch.AddIn.Tests\bin\Release\net48'
+    $addin = [Reflection.Assembly]::LoadFrom((Join-Path $bin 'InventaSketch.AddIn.dll'))
+    [Runtime.CompilerServices.RuntimeHelpers]::RunClassConstructor($addin.GetType('InventaSketch.AddIn.Connect', $true).TypeHandle)
+    [void][Reflection.Assembly]::LoadFrom((Join-Path $bin 'InventaSketch.AddIn.Tests.dll'))
+}
+
 <#
 .SYNOPSIS Starts PowerPoint with a blank slide for one scenario. Refuses to run while PowerPoint is open, so the
           scenarios never touch the user's presentations.
@@ -52,16 +61,27 @@ function Start-IskSession {
     for ($i = 0; $i -lt 240 -and -not $app; $i++) { Start-Sleep -Milliseconds 500; $app = Get-IskApp }
     if (-not $app) { throw 'PowerPoint did not start within 120 s.' }
     # Right after start PowerPoint answers COM calls before its add-in list exists (COMAddIns is null for a while).
-    $connected = $false
-    for ($i = 0; $i -lt 60 -and -not $connected; $i++) {
+    $automation = $null
+    for ($i = 0; $i -lt 60 -and -not $automation; $i++) {
         Start-Sleep 1
-        try { $connected = [bool]$app.COMAddIns.Item($script:ProgId).Connect } catch { $connected = $false }
+        try {
+            $registration = $app.COMAddIns.Item($script:ProgId)
+            if ($registration.Connect) { $automation = $registration.Object }
+        } catch { $automation = $null }
     }
-    if (-not $connected) { throw 'The InventaSketch add-in is not connected after 60 s (installed? disabled?).' }
+    if (-not $automation) { throw 'The InventaSketch add-in did not provide its automation object within 60 s. Check addin.log for the connection error.' }
     Start-Sleep 3
     $pres = $app.Presentations.Add(-1)
     $slide = $pres.Slides.Add(1, 12) # ppLayoutBlank
     $window = $app.ActiveWindow
+    [uint32]$hostProcessId = 0
+    [void][IskTest.Native]::GetWindowThreadProcessId([IntPtr]([long]$window.HWND), [ref]$hostProcessId)
+    $hostProcess = if ($hostProcessId) { Get-Process -Id $hostProcessId -ErrorAction SilentlyContinue }
+    if (!$hostProcess) {
+        # Some Office proxies return zero for the window handle. The initial check required no PowerPoint.
+        $newHosts = @(Get-Process POWERPNT -ErrorAction SilentlyContinue | Where-Object { $_.StartTime -ge $started })
+        if ($newHosts.Count -eq 1) { $hostProcess = $newHosts[0] }
+    }
     $window.WindowState = 3 # maximized
     $window.View.GotoSlide(1)
     $window.Activate()
@@ -70,8 +90,10 @@ function Start-IskSession {
         Scenario = $Scenario
         OutDir   = $OutDir
         Started  = $started
+        HostProcessId = $hostProcess.Id
+        HostStartTicks = if ($hostProcess) { $hostProcess.StartTime.ToUniversalTime().Ticks } else { 0 }
         App      = $app
-        AddIn    = $app.COMAddIns.Item($script:ProgId).Object
+        AddIn    = $automation
         Slide    = $slide
         Failures = New-Object System.Collections.Generic.List[string]
         Passes   = 0
@@ -83,16 +105,25 @@ function Start-IskSession {
 
 <# .SYNOPSIS Closes every presentation of the session's PowerPoint without saving, quits it and waits until it is gone. #>
 function Stop-IskSession {
-    param($S, [switch]$StartedHere)
+    param($S, [switch]$StartedHere, [switch]$WaitInParent)
     # Without a session (its start failed) only a PowerPoint this run started itself is closed.
     $app = if ($S) { $S.App } elseif ($StartedHere) { Get-IskApp } else { $null }
     if ($app) {
-        try { foreach ($p in @($app.Presentations)) { $p.Saved = -1; $p.Close() } } catch {}
+        try {
+            for ($i = $app.Presentations.Count; $i -ge 1; $i--) {
+                $presentation = $app.Presentations.Item($i)
+                $presentation.Saved = -1
+                $presentation.Close()
+            }
+            $presentation = $null
+        } catch { Write-Warning $_.Exception.Message }
         try { $app.Quit() } catch {}
         try { [Runtime.InteropServices.Marshal]::ReleaseComObject($app) | Out-Null } catch {}
     }
     if ($S) { $S.App = $null; $S.AddIn = $null; $S.Slide = $null }
     [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+    # The outer scenario runner can wait after this automation process has released all its COM proxies.
+    if ($WaitInParent) { return }
     # PowerPoint can take half a minute to end after Quit.
     for ($i = 0; $i -lt 180 -and (Get-Process POWERPNT -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
     -not (Get-Process POWERPNT -ErrorAction SilentlyContinue)

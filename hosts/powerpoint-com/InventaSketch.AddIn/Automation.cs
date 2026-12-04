@@ -72,6 +72,13 @@ namespace InventaSketch.AddIn
             }
         }
 
+        /// <summary>Visible editor in the active window, its published slide context and last native acknowledgement (JSON).</summary>
+        public string SidebarState()
+        {
+            try { return _connect.SidebarState(); }
+            catch (Exception ex) { Log.Error("Automation.SidebarState", ex); return ""; }
+        }
+
         /// <summary>Activates the InventaSketch ribbon tab.</summary>
         public bool ShowTab()
         {

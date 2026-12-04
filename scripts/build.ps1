@@ -94,6 +94,11 @@ if (-not $SkipWeb -and (Test-Path $web)) {
 
 Step 'Package PowerPoint COM add-in (dist\InventaSketch-AddIn)'
 & (Join-Path $PSScriptRoot 'package-com.ps1')
+if (-not $SkipTests) {
+    Step 'Verify COM registration and packaged installer in isolation'
+    & (Join-Path $root 'tests\powerpoint-com\Test-IskRegistration.ps1')
+    & (Join-Path $root 'tests\powerpoint-com\Test-IskInstaller.ps1') -PackageDirectory (Join-Path $root 'dist\InventaSketch-AddIn')
+}
 
 # LibreOffice extension (.oxt with the engine process); before the webspace so its download page lists it.
 $python = @('python', 'py') | ForEach-Object { Get-Command $_ -ErrorAction SilentlyContinue } | Select-Object -First 1

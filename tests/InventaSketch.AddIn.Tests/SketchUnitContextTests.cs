@@ -1,4 +1,6 @@
 using System.Linq;
+using System;
+using System.Collections.Generic;
 using InventaSketch.AddIn.OnSlide;
 using InventaSketch.Core;
 using InventaSketch.Engine;
@@ -16,6 +18,68 @@ namespace InventaSketch.AddIn.Tests
         {
             var doc = SketchDocument.Create();
             return Edits.Add(doc, doc.Pages[0].Id, o);
+        }
+
+        [Fact]
+        public void AWebConnectorOwnsItsResolvedGeometryButNotTheDockingTarget()
+        {
+            var target = new SketchObject { Id = "r", Type = "elec.resistor", Transform = new Transform(12, 20) };
+            var line = new SketchObject { Id = "line", Type = "elec.wire", Points = new[] { Vec2.Zero, new Vec2(9, 9) },
+                Attach = new Attachment?[] { new Attachment("r", 0.5, 0.5), null } };
+            var full = Unit(target);
+            full = Edits.Add(full, full.Pages[0].Id, line);
+            var compact = EngineApi.CompactOf(full, full.Pages[0], new[] { line.Id });
+            var own = SketchUnits.OwnedModel(compact, line.Id, line.Type)!;
+            Assert.Equal(new[] { line.Id }, own.Pages[0].Order);
+            Assert.Null(own.Get(target.Id));
+            Assert.Equal(full.ResolvePoints(line)[0], own.Get(line.Id)!.Points![0]);
+            Assert.Equal(target.Id, own.Get(line.Id)!.Attach![0]!.ObjectId);
+        }
+
+        [Fact]
+        public void RotationUsesTheDrawnAngleAndLeavesUnrecordedLegacyAnglesAlone()
+        {
+            var doc = Unit(new SketchObject { Id = "r", Type = "elec.resistor", Transform = new Transform(2, 3, 17) });
+            var box = new System.Drawing.RectangleF(2, 3, 40, 20);
+            var reference = new float[] { 2, 3, 40, 20 };
+            Assert.Same(doc, SketchUnits.Reconcile(doc, reference, box, 17, 17));
+            Assert.Same(doc, SketchUnits.Reconcile(doc, reference, box, null, 60));
+            var turned = SketchUnits.Reconcile(doc, reference, box, 350, 20);
+            Assert.Equal(47, turned.Get("r")!.Transform.Rotation, 6);
+        }
+
+        [Fact]
+        public void AFailedReplacementLeavesItsOriginalAndCleansOnlyTheNewShape()
+        {
+            var events = new List<string>();
+            Assert.Throws<InvalidOperationException>(() => SketchUnits.StageReplacement(() => "new", _ => throw new InvalidOperationException(),
+                () => events.Add("deleted original"), s => events.Add("discarded " + s)));
+            Assert.Equal(new[] { "discarded new" }, events);
+            Assert.Null(SketchUnits.StageReplacement<string>(() => null, _ => events.Add("placed"), () => events.Add("deleted original"), _ => events.Add("discarded")));
+            Assert.Single(events);
+            Assert.Equal("new", SketchUnits.StageReplacement(() => "new", _ => events.Add("placed"), () => events.Add("deleted original"), _ => events.Add("discarded")));
+            Assert.Equal(new[] { "discarded new", "placed", "deleted original" }, events);
+        }
+
+        [Fact]
+        public void ReidentifyingAPhysicalCopyPreservesItsNumeralsAndInternalAndExternalLinks()
+        {
+            var source = new SketchObject { Id = "source", Type = "elec.resistor", GroupId = "g", Ref = "12" };
+            var chart = new SketchObject { Id = "chart", Type = Characteristics.ChartTypeId, GroupId = "g" }
+                .WithParam(Characteristics.LinkParam, Characteristics.Link(source.Id, "curve"));
+            var wire = new SketchObject { Id = "wire", Type = "elec.wire", GroupId = "g", Points = new[] { Vec2.Zero, new Vec2(1, 2) },
+                Attach = new Attachment?[] { new Attachment(source.Id, 0.5, 0.5), new Attachment("external", 0, 0) } };
+            var doc = Unit(source);
+            doc = Edits.Add(doc, doc.Pages[0].Id, chart, wire);
+            var copied = SketchUnits.WithNewIds(doc, Vec2.Zero, preserveMetadata: true);
+            var objects = copied.ObjectsOn(copied.Pages[0]).ToList();
+            Assert.NotEqual("source", objects[0].Id);
+            Assert.Equal("12", objects[0].Ref);
+            Assert.Equal(Characteristics.Link(objects[0].Id, "curve"), objects[1].Str(Characteristics.LinkParam, ""));
+            Assert.Equal(objects[0].Id, objects[2].Attach![0]!.ObjectId);
+            Assert.Equal("external", objects[2].Attach![1]!.ObjectId);
+            Assert.Single(objects.Select(o => o.GroupId).Distinct());
+            Assert.Null(SketchUnits.WithNewIds(doc, new Vec2(5, 5)).Objects.Values.Single(o => o.Type == source.Type).Ref);
         }
 
         [Fact]

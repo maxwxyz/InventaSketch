@@ -237,7 +237,7 @@ namespace InventaSketch.AddIn.OnSlide
             }
             using var font = new Font("Segoe UI Symbol", 13f * Scale, GraphicsUnit.Pixel);
             using var small = new Font("Segoe UI Semibold", 12f * Scale, FontStyle.Regular, GraphicsUnit.Pixel);
-            var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+            using var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
             for (var i = 0; i < Buttons.Count; i++)
             {
                 var btn = Buttons[i];
@@ -280,7 +280,7 @@ namespace InventaSketch.AddIn.OnSlide
                         IconPainter.Draw(g, btn.IconId, Rectangle.Inflate(square, -pad, -pad), ink, btn.Mirror);
                         using var lb = new SolidBrush(ink);
                         using var labelFont = new Font("Segoe UI Semibold", 12.5f * Scale, GraphicsUnit.Pixel);
-                        var lf = new StringFormat { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+                        using var lf = new StringFormat { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
                         g.DrawString(btn.Glyph, labelFont, lb, new RectangleF(square.Right - 2 * Scale, content.Y, content.Right - square.Right + 2 * Scale, content.Height), lf);
                         continue;
                     }
@@ -331,7 +331,7 @@ namespace InventaSketch.AddIn.OnSlide
             }
             using var font = new Font("Segoe UI", 12f * Scale, GraphicsUnit.Pixel);
             using var bold = new Font("Segoe UI", 12f * Scale, FontStyle.Bold, GraphicsUnit.Pixel);
-            var fmt = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+            using var fmt = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
             var pad = (int)Math.Round(4 * Scale);
             for (var i = 0; i < DropItems.Count; i++)
             {

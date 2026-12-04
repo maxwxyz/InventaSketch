@@ -6,6 +6,21 @@ using PowerPoint = Microsoft.Office.Interop.PowerPoint;
 
 namespace InventaSketch.AddIn.OnSlide
 {
+    /// <summary>Slide IDs are local to a presentation. The document window distinguishes different presentations and
+    /// two views of the same presentation while a gesture or a posted command is pending.</summary>
+    internal sealed record SlideLocation(int Window, int SlideId)
+    {
+        public static SlideLocation? Current(PowerPoint.Application app)
+        {
+            try
+            {
+                var window = app.ActiveWindow;
+                return window?.View.Slide is PowerPoint.Slide slide ? new SlideLocation(window.HWND, slide.SlideID) : null;
+            }
+            catch (System.Runtime.InteropServices.COMException) { return null; }
+        }
+    }
+
     /// <summary>
     /// Mapping between slide points and physical screen pixels of the visible slide pane at the current zoom and scroll.
     /// Approach (proven in Slidemax): two sample points of DocumentWindow.PointsToScreenPixelsX/Y with a wide span (the API
@@ -18,13 +33,15 @@ namespace InventaSketch.AddIn.OnSlide
         private const string PaneClass = "paneClassDC";
         private const string DocumentClass = "mdiClass";
 
-        private SlideView(double k, double x0, double y0, IntPtr pane, Rectangle paneRect, IntPtr main, double slideW, double slideH, double deviceScale)
+        internal SlideView(SlideLocation location, double k, double x0, double y0, IntPtr pane, Rectangle paneRect, IntPtr main, double slideW, double slideH, double deviceScale)
         {
+            Location = location;
             PixelsPerPoint = k; OffsetX = x0; OffsetY = y0; Pane = pane; PaneRect = paneRect; MainWindow = main;
             SlideWidth = slideW; SlideHeight = slideH; DeviceScale = deviceScale;
         }
 
         public double PixelsPerPoint { get; }
+        public SlideLocation Location { get; }
         public double OffsetX { get; }
         public double OffsetY { get; }
         public IntPtr Pane { get; }
@@ -51,7 +68,9 @@ namespace InventaSketch.AddIn.OnSlide
         /// <summary>Millimetres for a length in logical pixels (snap tolerance, handle sizes).</summary>
         public double Mm(double logicalPixels) => logicalPixels * DeviceScale / PixelsPerMm;
 
-        public bool SameAs(SlideView? o) => o is not null && o.PixelsPerPoint == PixelsPerPoint && o.OffsetX == OffsetX && o.OffsetY == OffsetY && o.PaneRect == PaneRect;
+        public bool SameAs(SlideView? o) => o is not null && o.Location == Location && o.Pane == Pane
+            && o.PixelsPerPoint == PixelsPerPoint && o.OffsetX == OffsetX && o.OffsetY == OffsetY && o.PaneRect == PaneRect
+            && o.SlideWidth == SlideWidth && o.SlideHeight == SlideHeight && o.DeviceScale == DeviceScale;
 
         /// <summary>Current view, or null if no slide is visible in an editable view.</summary>
         public static SlideView? Current(PowerPoint.Application app)
@@ -62,6 +81,7 @@ namespace InventaSketch.AddIn.OnSlide
                 var window = app.ActiveWindow;
                 if (window.ViewType != PowerPoint.PpViewType.ppViewNormal && window.ViewType != PowerPoint.PpViewType.ppViewSlide) return null;
                 if (window.ActivePane.ViewType != PowerPoint.PpViewType.ppViewSlide && window.ViewType == PowerPoint.PpViewType.ppViewNormal) return null;
+                if (window.View.Slide is not PowerPoint.Slide slide) return null;
                 var setup = window.Presentation.PageSetup;
                 const float span = 1000f;
                 int x0 = window.PointsToScreenPixelsX(0), x1 = window.PointsToScreenPixelsX(span);
@@ -95,7 +115,7 @@ namespace InventaSketch.AddIn.OnSlide
                 }
                 if (rect.Width <= 0 || rect.Height <= 0) return null;
                 // The user's control size (125 % for low vision) scales bar, pie, handles and hit targets together.
-                return new SlideView(k, x0, y0, hwnd, rect, root, setup.SlideWidth, setup.SlideHeight, scale * AddInSettings.UiScale);
+                return new SlideView(new SlideLocation(window.HWND, slide.SlideID), k, x0, y0, hwnd, rect, root, setup.SlideWidth, setup.SlideHeight, scale * AddInSettings.UiScale);
             }
             catch (Exception ex)
             {

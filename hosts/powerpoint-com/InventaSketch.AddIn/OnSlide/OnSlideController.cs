@@ -47,6 +47,8 @@ namespace InventaSketch.AddIn.OnSlide
         private SnapResult? _lastPointSnap;
         private Attachment? _twoStartAttach;
         private SlideView? _view;
+        private bool _disposed;
+        private int _windowGeneration;
         private List<Anchor> _targets = new();
 
         // Insert at pointer
@@ -62,6 +64,7 @@ namespace InventaSketch.AddIn.OnSlide
         private IReadOnlyList<Primitive> _unitPrims = Array.Empty<Primitive>();
         private List<Anchor> _unitAnchors = new();
         private POINT _down;
+        private POINT _lastPointerSample;
         private Vec2 _delta;
         private bool _moved;
         private IReadOnlyList<SnapGuide> _guides = Array.Empty<SnapGuide>();
@@ -122,25 +125,63 @@ namespace InventaSketch.AddIn.OnSlide
             _keys.KeyDown = (vk, shift, ctrl, alt) =>
             {
                 if (vk != 0x20 || !ctrl || shift || alt || _mode != Mode.Idle) return false;
-                Post(() => { if (CurrentSlide() is { } s) { _view ??= SlideView.Current(_app); OpenInsertSearch(s, null); } });
+                var window = GetAncestor(GetFocus(), GA_ROOT);
+                Post(() =>
+                {
+                    _view = SlideView.Current(_app);
+                    if (_view is not null && _view.MainWindow == window && CurrentSlide() is { } s) OpenInsertSearch(s, null);
+                }, fromView: false);
                 return true;
             };
             _keys.InstallKeyboard();
             _timer = new Timer { Interval = 250 };
             _timer.Tick += (_, _) => RefreshView();
             _app.WindowSelectionChange += OnSelectionChange;
+            _app.WindowDeactivate += OnWindowDeactivate;
+            _app.WindowActivate += OnWindowActivate;
             // Gears stay in mesh and shafts carry their gears while "Anchor" is on; Alt edits freely.
-            SketchUnits.CouplingEnabled = () => AddInSettings.Anchor && !KeyDown(VK_MENU) && !_noCouple;
+            SketchUnits.CouplingEnabled = AllowCoupling;
         }
+
+        private bool AllowCoupling() => AddInSettings.Anchor && !KeyDown(VK_MENU) && !_noCouple;
 
         public void Dispose()
         {
+            if (_disposed) return;
+            _disposed = true;
             try { _app.WindowSelectionChange -= OnSelectionChange; } catch { /* PowerPoint closing */ }
+            try { _app.WindowDeactivate -= OnWindowDeactivate; } catch { /* PowerPoint closing */ }
+            try { _app.WindowActivate -= OnWindowActivate; } catch { /* PowerPoint closing */ }
+            if (SketchUnits.CouplingEnabled == AllowCoupling) SketchUnits.CouplingEnabled = () => true;
             _timer.Dispose();
+            _hintTimer?.Dispose();
             _hooks.Dispose();
             _keys.Dispose();
+            ResetHalo();
+            ClearPreviewCache();
             _overlay.Dispose();
             _barWindow.Dispose();
+        }
+
+        private void OnWindowDeactivate(PowerPoint.Presentation presentation, PowerPoint.DocumentWindow window)
+        {
+            if (!_disposed && _view?.Location.Window == window.HWND) LeaveView();
+        }
+
+        private void OnWindowActivate(PowerPoint.Presentation presentation, PowerPoint.DocumentWindow window)
+        {
+            if (!_disposed) OnSelectionChange(window.Selection);
+        }
+
+        private void LeaveView()
+        {
+            _windowGeneration++;
+            _ctrlClick = null;
+            _view = null;
+            _levelCache = null;
+            _item = null;
+            EndCornerInsert();
+            Disarm();
         }
 
         /// <summary>Raised when an InventaSketch unit becomes the selection (sidebar editor follows it).</summary>
@@ -181,6 +222,7 @@ namespace InventaSketch.AddIn.OnSlide
             _loggedPlaceMessage = false;
             _hooks.Install();
             Log.Info("Place hooks installed=" + _hooks.Installed + " thread=" + GetCurrentThreadId());
+            if (!_hooks.Installed) { Disarm(); return false; }
             _timer.Start();
             GetCursorPos(out var p);
             UpdatePlacement(p);
@@ -192,7 +234,11 @@ namespace InventaSketch.AddIn.OnSlide
         {
             try
             {
+                if (_disposed) return;
+                if (_view is not null && _view.Location != SlideLocation.Current(_app)) LeaveView();
                 if (_mode is Mode.Place or Mode.Drag or Mode.Pie or Mode.Resize or Mode.EditPoint or Mode.Rotate or Mode.Band or Mode.Branch or Mode.Draw or Mode.Port or Mode.Turn or Mode.Sketch or Mode.Grip) return;
+                // A late event can describe the window just deactivated. All coordinates and edits use the active one.
+                sel = _app.ActiveWindow.Selection;
                 using var dpi = DpiScope.PerMonitor();
                 SketchUnit? unit = null;
                 if (sel.Type == PowerPoint.PpSelectionType.ppSelectionShapes && sel.ShapeRange.Count == 1)
@@ -215,7 +261,7 @@ namespace InventaSketch.AddIn.OnSlide
                 if (CurrentSlide() is PowerPoint.Slide slide && SketchUnits.HasTwin(slide, unit))
                 {
                     _app.StartNewUndoEntry();
-                    var renamed = SketchUnits.Replace(slide, unit, SketchUnits.WithNewIds(unit.Doc, Vec2.Zero), _registry(), _lang());
+                    var renamed = SketchUnits.Replace(slide, unit, SketchUnits.WithNewIds(unit.Doc, Vec2.Zero, preserveMetadata: true), _registry(), _lang());
                     Log.Info("Copied unit got new ids: " + unit.Id + " -> " + renamed?.Tags["ISK_ID"]);
                     renamed?.Select(Office.MsoTriState.msoTrue);
                     return; // the new selection arms it
@@ -278,6 +324,8 @@ namespace InventaSketch.AddIn.OnSlide
             _shiftHeld = KeyDown(VK_SHIFT);
             _revealKey = "";
             _mode = Mode.Armed;
+            // Release a large old set between bars. Eviction while constructing one would dispose its earlier options.
+            if (_previewCache.Count > 400) ClearPreviewCache();
             // A click right on a chart's curve, area, axis … selects that part at once (maintainer 2026-11-25: "the chart
             // turns blue first and only then the curve, even when I click the curve").
             if (newlyArmed && KeyDownNow(0x01) && PartOwner() is not null && view.Contains(cursor))
@@ -310,8 +358,11 @@ namespace InventaSketch.AddIn.OnSlide
 
         private void Disarm()
         {
-            if (_mode is Mode.Place) return;
             _mode = Mode.Idle;
+            _item = null;
+            _twoStart = null;
+            _placePressed = false;
+            _rightDownOnUnit = false;
             _selectedPoints.Clear();
             _part = null;
             _unit = null;
@@ -336,26 +387,29 @@ namespace InventaSketch.AddIn.OnSlide
             _haloPreview = null;
             _guides = Array.Empty<SnapGuide>();
             _overlay.Clear();
-            if (wasArmedUnit is not null && _mode is Mode.Drag or Mode.Pie or Mode.Resize or Mode.EditPoint or Mode.Rotate or Mode.Connect or Mode.Branch or Mode.Draw or Mode.Port or Mode.Turn or Mode.Sketch or Mode.Grip)
+            if (wasArmedUnit is not null && _mode is Mode.Drag or Mode.Pie or Mode.Resize or Mode.EditPoint or Mode.Rotate or Mode.Band or Mode.Connect or Mode.Branch or Mode.Draw or Mode.Port or Mode.Turn or Mode.Sketch or Mode.Grip)
             {
                 _mode = Mode.Armed;
                 if (_view is not null) { ShowBar(_view); DrawPointHandles(_view); }
                 return;
             }
-            HideBar();
-            _mode = Mode.Idle;
-            _hooks.Uninstall();
-            _timer.Stop();
+            Disarm();
         }
 
         private void RefreshView()
         {
             try
             {
+                if (_view is not null && _view.Location != SlideLocation.Current(_app))
+                {
+                    LeaveView();
+                    if (CurrentSlide() is not null) OnSelectionChange(_app.ActiveWindow.Selection);
+                    return;
+                }
                 if (_mode is Mode.Drag or Mode.Pie or Mode.Resize or Mode.EditPoint or Mode.Rotate or Mode.Connect or Mode.Branch or Mode.Draw or Mode.Port or Mode.Turn or Mode.Grip) return;
                 using var dpi = DpiScope.PerMonitor();
                 var view = SlideView.Current(_app);
-                if (view is null) { Cancel("no slide view"); return; }
+                if (view is null) { LeaveView(); return; }
                 if (!view.SameAs(_view)) _view = view;
                 // A multi-selection PowerPoint moved: its halo follows once the button is released.
                 if (_mode == Mode.Multi) RefreshMultiHalo(view);
@@ -428,14 +482,28 @@ namespace InventaSketch.AddIn.OnSlide
             if (view is null) return false;
             if (ForeignForeground(view)) return false;
             if (_mode == Mode.Place && !_loggedPlaceMessage) { _loggedPlaceMessage = true; Log.Info("Place: first mouse message 0x" + message.ToString("X4") + " at " + pt.X + "," + pt.Y); }
-            // A press-and-drag whose release never reached the hooks (it went to another window): the first move with the
-            // left button up ends it like a release, so nothing keeps hanging on the pointer (maintainer 2026-11-25).
-            if (message == WM_MOUSEMOVE && _mode is Mode.Drag or Mode.Grip or Mode.Port or Mode.Resize or Mode.Rotate or Mode.EditPoint or Mode.Band or Mode.Turn
-                && !KeyDownNow(0x01))
+            if (_mode is Mode.Drag or Mode.Grip or Mode.Port or Mode.Resize or Mode.Rotate or Mode.EditPoint or Mode.Band
+                or Mode.Turn or Mode.Connect or Mode.Branch)
             {
-                Log.Info("Release missed in " + _mode + ": ending the drag");
-                return OnMouse(WM_LBUTTONUP, pt, hwnd);
+                var sample = DragInput(message, pt, _lastPointerSample, message != WM_MOUSEMOVE || KeyDownNow(VK_LBUTTON));
+                if (sample.FinalMove) HandleMouse(WM_MOUSEMOVE, sample.At, view);
+                message = sample.Message;
+                pt = sample.At;
             }
+            if (message is WM_MOUSEMOVE or WM_LBUTTONDOWN or WM_LBUTTONDBLCLK) _lastPointerSample = pt;
+            return HandleMouse(message, pt, view);
+        }
+
+        /// <summary>A real release can be the only message at its coordinates. A missed release ends at the last
+        /// observed position with the button held, never at an unrelated later hover.</summary>
+        internal static (int Message, POINT At, bool FinalMove) DragInput(int message, POINT at, POINT previous, bool leftDown)
+        {
+            if (message == WM_MOUSEMOVE && !leftDown) return (WM_LBUTTONUP, previous, false);
+            return (message, at, message == WM_LBUTTONUP && (at.X != previous.X || at.Y != previous.Y));
+        }
+
+        private bool HandleMouse(int message, POINT pt, SlideView view)
+        {
             switch (_mode)
             {
                 case Mode.Place when IsTwoPoint(_item):
@@ -478,6 +546,7 @@ namespace InventaSketch.AddIn.OnSlide
                     }
                     if (message == WM_LBUTTONUP && _placePressed)
                     {
+                        UpdatePlacement(pt);
                         var item = _item;
                         var at = _placeAt;
                         var fitted = _placeFitted;
@@ -835,7 +904,7 @@ namespace InventaSketch.AddIn.OnSlide
                 FinishDraw();
                 return true;
             }
-            if (vk == VK_ESCAPE && _mode is Mode.Place or Mode.Drag or Mode.Pie or Mode.Resize or Mode.EditPoint or Mode.Rotate or Mode.Band or Mode.Grip)
+            if (vk == VK_ESCAPE && _mode is Mode.Place or Mode.Drag or Mode.Pie or Mode.Resize or Mode.EditPoint or Mode.Rotate or Mode.Band or Mode.Connect or Mode.Branch or Mode.Port or Mode.Turn or Mode.Grip)
             {
                 Cancel("escape");
                 return true;
@@ -1236,6 +1305,12 @@ namespace InventaSketch.AddIn.OnSlide
         private void ShowBar(SlideView view)
         {
             if (_unit is null) return;
+            if (_inHook)
+            {
+                // Bar actions can read native selection and presentation settings.
+                Post(() => { if (_mode == Mode.Armed && _view is { } current) ShowBar(current); });
+                return;
+            }
             if (!AddInSettings.Bar) { HideBar(); return; }
             if (_bar is null || _fade.Dismissed) _fade.Reset();
             _bar = new FloatingBar(BarButtons(), (float)view.DeviceScale);
@@ -1419,12 +1494,20 @@ namespace InventaSketch.AddIn.OnSlide
 
         // ------------------------------------------------------------------ commands (UI thread, outside the hook)
 
-        private void Post(Action action)
+        private void Post(Action action, bool fromView = true)
         {
+            if (_disposed) return;
+            var origin = fromView ? _view?.Location : null;
+            var generation = _windowGeneration;
+            var selected = _mode == Mode.Armed ? _unit?.Shape : null;
+            var multi = _mode == Mode.Multi ? _multi : null;
             _overlay.BeginInvoke(new Action(() =>
             {
                 try
                 {
+                    if (_disposed) return;
+                    if (fromView && (_windowGeneration != generation || origin is null || origin != SlideLocation.Current(_app)
+                        || selected is not null && !Equals(selected, _unit?.Shape) || multi is not null && multi != _multi)) return;
                     using (DpiScope.PerMonitor()) action();
                 }
                 catch (Exception ex)
@@ -1471,6 +1554,7 @@ namespace InventaSketch.AddIn.OnSlide
         public bool InsertNow(LibraryItem item, Vec2? toward = null, SketchUnit? beside = null)
         {
             if (_overlay.InvokeRequired) return (bool)_overlay.Invoke(new Func<bool>(() => InsertNow(item, toward, beside)));
+            using var dpi = DpiScope.PerMonitor();
             var slide = CurrentSlide();
             if (slide is null) return false;
             Cancel("insert now");
@@ -1501,7 +1585,7 @@ namespace InventaSketch.AddIn.OnSlide
             else
             {
                 // The middle of the visible part of the slide (zoomed in), else of the slide.
-                var view = _view ?? SlideView.Current(_app);
+                var view = SlideView.Current(_app);
                 at = new Vec2(w / 2, h / 2);
                 if (view is not null && view.PaneRect.Width > 0 && view.PaneRect.Height > 0)
                 {
@@ -2130,26 +2214,28 @@ namespace InventaSketch.AddIn.OnSlide
         private string? _scriptedInput;
 
         /// <summary>Runs an input command with <paramref name="input"/> instead of asking (automation); false if no unit is armed.</summary>
-        public bool RunCommand(string id, string input)
-        {
-            if (_unit is null) return false;
-            Post(() => _scriptedInput = input);
-            return RunCommand(id);
-        }
+        public bool RunCommand(string id, string input) => OnUi(() => QueueCommand(id, input));
 
         /// <summary>Runs a bar/pie command on the armed unit (automation); false if no unit is armed.</summary>
-        public bool RunCommand(string id)
+        public bool RunCommand(string id) => OnUi(() => QueueCommand(id, null));
+
+        private bool QueueCommand(string id, string? input)
         {
-            if (_mode == Mode.Multi && _multi.Count >= 2)
+            if (_mode == Mode.Multi && _multi.Count >= 2 && input is null)
             {
                 Log.Info("Command: " + id);
                 Post(() => ApplyMulti(id));
                 return true;
             }
             var unit = _unit;
-            if (unit is null) return false;
+            if (unit is null || _view is null || _view.Location != SlideLocation.Current(_app)) return false;
             Log.Info("Command: " + id);
-            Post(() => ApplyAction(unit, id));
+            Post(() =>
+            {
+                _scriptedInput = input;
+                try { ApplyAction(unit, id); }
+                finally { _scriptedInput = null; }
+            });
             return true;
         }
 
@@ -2191,6 +2277,12 @@ namespace InventaSketch.AddIn.OnSlide
                 return;
             }
             var registry = _registry();
+            if (id.StartsWith("act:", StringComparison.Ordinal) && InventaSketch.Engine.PageActions.IsPageCommandId(id.Substring(4)))
+            {
+                try { SlideNumbering.Run(_app, registry, _lang(), slide, id.Substring(4)); }
+                catch (InvalidOperationException ex) { TextPrompt.Warn(ex.Message, _view?.MainWindow ?? IntPtr.Zero); }
+                return;
+            }
             var doc = unit.Doc;
             var ids = doc.Objects.Keys.ToList();
             var b = unit.BoundsPt;
@@ -2331,13 +2423,6 @@ namespace InventaSketch.AddIn.OnSlide
                 var owner = doc.Objects.Values.FirstOrDefault(o => InsertHandles.Of(registry, o, ctx).Any(h => h.Key == key));
                 if (owner is null) return;
                 doc = Edits.Update(doc, new[] { owner.Id }, o => InsertHandles.Apply(registry, o, key, ctx));
-            }
-            else if (id.StartsWith("act:", StringComparison.Ordinal) && InventaSketch.Engine.PageActions.IsPageCommandId(id.Substring(4)))
-            {
-                // "Number all parts" from a numeral's menu: the slide's page command, as in the "More" menu (every unit of the
-                // slide, continuing after the numerals of the other slides; identical parts there keep their numeral).
-                SlideNumbering.Run(_app, registry, _lang(), slide, id.Substring(4));
-                return;
             }
             else if (id.StartsWith("act:", StringComparison.Ordinal))
             {

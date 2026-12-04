@@ -71,7 +71,7 @@ namespace InventaSketch.AddIn.OnSlide
 
         private static string Language() => System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
 
-        private sealed class Owner : IWin32Window
+        internal sealed class Owner : IWin32Window
         {
             public Owner(IntPtr handle) => Handle = handle;
             public IntPtr Handle { get; }

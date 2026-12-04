@@ -39,7 +39,7 @@ namespace InventaSketch.AddIn
             if (!string.IsNullOrEmpty(text))
             {
                 open._input.Text = text;
-                open._input.SelectionStart = open._input.Text.Length;
+                open._input.SelectionStart = open._input.TextLength;
                 open._input.Focus();
             }
         }

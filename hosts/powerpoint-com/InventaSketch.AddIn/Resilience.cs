@@ -45,7 +45,15 @@ namespace InventaSketch.AddIn
         public static bool IsOwnDisabledItem(object? data)
         {
             var text = data is byte[] bytes ? System.Text.Encoding.Unicode.GetString(bytes) : data?.ToString() ?? string.Empty;
-            return text.IndexOf("inventasketch", StringComparison.OrdinalIgnoreCase) >= 0;
+            foreach (var field in text.Split('\0'))
+            {
+                var value = field.Trim().Trim('"');
+                if (string.Equals(value, ProgId, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(value, "InventaSketch.AddIn.dll", StringComparison.OrdinalIgnoreCase) ||
+                    value.EndsWith(@"\InventaSketch.AddIn.dll", StringComparison.OrdinalIgnoreCase) ||
+                    value.EndsWith("/InventaSketch.AddIn.dll", StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
         }
 
         public static void Apply(string when)

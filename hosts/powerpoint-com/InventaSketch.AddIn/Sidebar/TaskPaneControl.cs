@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
@@ -20,27 +21,55 @@ namespace InventaSketch.AddIn.Sidebar
     public sealed class TaskPaneControl : UserControl
     {
         public const string HostName = "app.inventasketch";
+        private static readonly object EnvironmentLock = new();
+        private static Task<CoreWebView2Environment>? _environment;
+        private static bool _loaderChecked;
         private readonly WebView2 _web;
         private bool _started;
-
-        /// <summary>The task pane instance created by Office (one per add-in session).</summary>
-        internal static TaskPaneControl? Current { get; private set; }
+        private volatile bool _editorReady;
+        internal bool EditorReady => _editorReady;
+        internal sealed record ScriptRun(int Id, bool Completed, bool? BooleanResult, string? Error);
+        private int _scriptSequence;
+        private ScriptRun _script = new(0, false, null, null);
+        internal ScriptRun LastScript => Volatile.Read(ref _script);
 
         /// <summary>JSON messages posted by the editor (window.chrome.webview.postMessage).</summary>
         internal event Action<string>? MessageReceived;
 
         /// <summary>Query string for sidebar.html (language, theme, slide size); set before the pane is shown.</summary>
-        internal static string Query { get; set; } = "";
+        internal string Query { get; set; } = "";
 
         public TaskPaneControl()
         {
             _web = new WebView2 { Dock = DockStyle.Fill };
             Controls.Add(_web);
-            Current = this;
             HandleCreated += (_, _) => _ = StartAsync();
         }
 
         public static string AppFolder => Path.Combine(Path.GetDirectoryName(typeof(TaskPaneControl).Assembly.Location)!, "App");
+
+        private static Task<CoreWebView2Environment> GetEnvironment()
+        {
+            lock (EnvironmentLock)
+            {
+                if (!_loaderChecked)
+                {
+                    var dir = Path.GetDirectoryName(typeof(TaskPaneControl).Assembly.Location)!;
+                    var arch = Environment.Is64BitProcess ? "win-x64" : "win-x86";
+                    var loader = Path.Combine(dir, "runtimes", arch, "native");
+                    if (Directory.Exists(loader))
+                    {
+                        try { CoreWebView2Environment.SetLoaderDllFolderPath(loader); }
+                        catch (InvalidOperationException) { /* Another add-in has already initialized the process-wide loader. */ }
+                    }
+                    _loaderChecked = true;
+                }
+                // A writable user data folder is mandatory: the default would be next to POWERPNT.EXE.
+                if (_environment is null || _environment.IsFaulted || _environment.IsCanceled)
+                    _environment = CoreWebView2Environment.CreateAsync(null, Path.Combine(Log.Folder, "WebView2"), null);
+                return _environment;
+            }
+        }
 
         private async Task StartAsync()
         {
@@ -48,22 +77,29 @@ namespace InventaSketch.AddIn.Sidebar
             _started = true;
             try
             {
-                var dir = Path.GetDirectoryName(typeof(TaskPaneControl).Assembly.Location)!;
-                var arch = Environment.Is64BitProcess ? "win-x64" : "win-x86";
-                var loader = Path.Combine(dir, "runtimes", arch, "native");
-                if (Directory.Exists(loader)) CoreWebView2Environment.SetLoaderDllFolderPath(loader);
-                // A writable user data folder is mandatory: the default would be next to POWERPNT.EXE (read-only).
-                var data = Path.Combine(Log.Folder, "WebView2");
-                var env = await CoreWebView2Environment.CreateAsync(null, data, null);
+                var env = await GetEnvironment();
+                if (IsDisposed || Disposing) return;
                 await _web.EnsureCoreWebView2Async(env);
+                if (IsDisposed || Disposing) return;
                 var core = _web.CoreWebView2;
                 core.Settings.AreDevToolsEnabled = true;
                 core.Settings.IsStatusBarEnabled = false;
                 core.Settings.AreDefaultContextMenusEnabled = false;
                 core.SetVirtualHostNameToFolderMapping(HostName, AppFolder, CoreWebView2HostResourceAccessKind.Allow);
+                core.NavigationStarting += (_, _) => _editorReady = false;
                 core.WebMessageReceived += (_, e) =>
                 {
-                    try { MessageReceived?.Invoke(e.WebMessageAsJson); }
+                    try
+                    {
+                        if (!IsEditorPage(e.Source)) return;
+                        var json = e.WebMessageAsJson;
+                        if (!_editorReady)
+                        {
+                            using var message = System.Text.Json.JsonDocument.Parse(json);
+                            if (message.RootElement.TryGetProperty("type", out var kind) && kind.GetString() == "ready") _editorReady = true;
+                        }
+                        MessageReceived?.Invoke(json);
+                    }
                     catch (Exception ex) { Log.Error("Sidebar message", ex); }
                 };
                 if (!File.Exists(Path.Combine(AppFolder, "sidebar.html")))
@@ -76,6 +112,7 @@ namespace InventaSketch.AddIn.Sidebar
             }
             catch (Exception ex)
             {
+                if (IsDisposed || Disposing) return;
                 Log.Error("Sidebar start", ex);
                 var label = new Label
                 {
@@ -88,17 +125,47 @@ namespace InventaSketch.AddIn.Sidebar
             }
         }
 
-        /// <summary>Runs a script in the editor (automation and tests); fire-and-forget.</summary>
-        internal void Run(string script)
+        internal static bool IsEditorPage(string source) =>
+            Uri.TryCreate(source, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps &&
+            uri.IsDefaultPort && uri.Host == HostName && uri.AbsolutePath == "/sidebar.html";
+
+        /// <summary>Starts a script in the ready editor without blocking the Office UI.</summary>
+        internal bool Run(string script)
         {
-            try { _ = _web.CoreWebView2?.ExecuteScriptAsync(script); }
-            catch (Exception ex) { Log.Error("Sidebar script", ex); }
+            try
+            {
+                if (!_editorReady || !IsHandleCreated || IsDisposed || Disposing) return false;
+                var pending = new ScriptRun(Interlocked.Increment(ref _scriptSequence), false, null, null);
+                Interlocked.Exchange(ref _script, pending);
+                // Office is handling a synchronous external COM call here. Give WebView2 its own turn on the
+                // control's owning STA after the automation call has returned to PowerPoint's message loop.
+                BeginInvoke(new Action(() => _ = RunScriptAsync(script, pending)));
+                return true;
+            }
+            catch (Exception ex) { Log.Error("Sidebar script", ex); return false; }
+        }
+
+        private async Task RunScriptAsync(string script, ScriptRun pending)
+        {
+            try
+            {
+                if (!_editorReady || _web.CoreWebView2 is not { } core || !IsEditorPage(core.Source))
+                    throw new InvalidOperationException("The sidebar editor is no longer open.");
+                var result = await core.ExecuteScriptAsync(script).ConfigureAwait(false);
+                bool? flag = result == "true" ? true : result == "false" ? false : null;
+                Interlocked.CompareExchange(ref _script, pending with { Completed = true, BooleanResult = flag }, pending);
+            }
+            catch (Exception ex)
+            {
+                Interlocked.CompareExchange(ref _script, pending with { Completed = true, Error = ex.Message }, pending);
+                Log.Error("Sidebar script completion", ex);
+            }
         }
 
         /// <summary>Sends a JSON message to the editor (window.chrome.webview "message" event).</summary>
         internal void Post(string json)
         {
-            try { _web.CoreWebView2?.PostWebMessageAsJson(json); }
+            try { if (_web.CoreWebView2 is { } core && IsEditorPage(core.Source)) core.PostWebMessageAsJson(json); }
             catch (Exception ex) { Log.Error("Sidebar post", ex); }
         }
     }

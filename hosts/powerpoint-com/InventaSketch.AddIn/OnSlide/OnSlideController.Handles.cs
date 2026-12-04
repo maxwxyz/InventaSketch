@@ -468,6 +468,7 @@ namespace InventaSketch.AddIn.OnSlide
         /// <summary>End (tick count) of the first-use hint at the primary "+"; 0 when none is shown.</summary>
         private int _hintUntil;
         private string? _hintFor;
+        private System.Windows.Forms.Timer? _hintTimer;
 
         /// <summary>
         /// The first selection of an element with a blue "+" explains it once per user, for three seconds (interaction
@@ -483,11 +484,13 @@ namespace InventaSketch.AddIn.OnSlide
                 _hintFor = primary;
                 _hintUntil = unchecked(Environment.TickCount + 3500);
                 Log.Info("First-use hint at " + primary);
-                var t = new System.Windows.Forms.Timer { Interval = 3600 };
+                _hintTimer?.Dispose();
+                var t = _hintTimer = new System.Windows.Forms.Timer { Interval = 3600 };
                 t.Tick += (_, _) =>
                 {
                     t.Stop();
                     t.Dispose();
+                    _hintTimer = null;
                     _hintUntil = 0;
                     if (_mode == Mode.Armed && _view is { } v) DrawPointHandles(v);
                 };
@@ -629,7 +632,8 @@ namespace InventaSketch.AddIn.OnSlide
                 _grip = null;
                 _mode = Mode.Armed;
                 _overlay.Clear();
-                if (moved) Post(() => ApplyGrip(unit, grip.Key, at));
+                var owner = _gripOwner;
+                if (moved && owner is not null) Post(() => ApplyGrip(unit, owner, grip.Key, at));
                 else if (grip.Part is not null && !grip.ByPart && PartOwner() is not null) Post(() => SelectPart(grip.Part));
                 else { ShowBar(view); DrawPointHandles(view); }
                 return true;
@@ -684,14 +688,14 @@ namespace InventaSketch.AddIn.OnSlide
         }
 
         /// <summary>Applies a grip drag to the element on the slide (value snapped by the element): one undo step.</summary>
-        private void ApplyGrip(SketchUnit stale, string key, Vec2 at)
+        private void ApplyGrip(SketchUnit stale, string owner, string key, Vec2 at)
         {
             var slide = CurrentSlide();
             var unit = SketchUnits.Read(stale.Shape);
             if (slide is null || unit is null) return;
             var registry = _registry();
             var lang = _lang();
-            var o = (_gripOwner is null ? null : unit.Doc.Get(_gripOwner)) ?? unit.Objects.FirstOrDefault(x => registry.Type(x.Type) is not null);
+            var o = unit.Doc.Get(owner);
             if (o is null) return;
             var full = SketchUnits.NeedsContext(registry, unit.Doc) || SketchUnits.HasDependents(registry, unit.Doc) ? SketchUnits.WithContext(unit.Doc, SketchUnits.All(slide, unit.Id)) : unit.Doc;
             // A handle that writes into another element (the operating point of a linked chart sets the pump's flow, Calc 5):

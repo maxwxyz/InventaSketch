@@ -91,6 +91,12 @@ namespace InventaSketch.AddIn
         public static string Run(PowerPoint.Application app, Registry registry, Choice choice, Lang lang)
         {
             var units = new List<(PowerPoint.Slide Slide, OnSlide.SketchUnit Unit)>();
+            var unresolved = new List<string>();
+            void Inspect(PowerPoint.Slide slide, PowerPoint.Shape shape)
+            {
+                if (OnSlide.SketchUnits.Read(shape) is { } unit) units.Add((slide, unit));
+                else if (HasSketchParts(shape)) unresolved.Add($"{slide.SlideIndex} ({shape.Name})");
+            }
             var current = app.ActiveWindow.View.Slide as PowerPoint.Slide;
             switch (choice.Scope)
             {
@@ -98,15 +104,20 @@ namespace InventaSketch.AddIn
                     var sel = app.ActiveWindow.Selection;
                     if (sel.Type is PowerPoint.PpSelectionType.ppSelectionShapes or PowerPoint.PpSelectionType.ppSelectionText && current is not null)
                         foreach (PowerPoint.Shape s in sel.ShapeRange)
-                            if (OnSlide.SketchUnits.Read(s) is { } u) units.Add((current, u));
+                            Inspect(current, s);
                     break;
                 case Scope.Slide:
-                    if (current is not null) units.AddRange(OnSlide.SketchUnits.All(current).Select(u => (current, u)));
+                    if (current is not null) foreach (PowerPoint.Shape shape in current.Shapes) Inspect(current, shape);
                     break;
                 default:
-                    foreach (PowerPoint.Slide s in app.ActivePresentation.Slides) units.AddRange(OnSlide.SketchUnits.All(s).Select(u => (s, u)));
+                    foreach (PowerPoint.Slide slide in app.ActivePresentation.Slides)
+                        foreach (PowerPoint.Shape shape in slide.Shapes) Inspect(slide, shape);
                     break;
             }
+            if (unresolved.Count > 0)
+                return (lang == Lang.De
+                    ? "Bereinigung angehalten. Gruppierung aufheben oder das Skizzenmodell prüfen. Betroffene Folien und Formen: "
+                    : "Cleaning stopped. Ungroup the drawing or check its model. Affected slides and shapes: ") + string.Join(", ", unresolved);
             int elements = 0, changed = 0;
             var lines = new List<string>();
             // One seed for the whole run, so a randomised presentation is reproducible from the report.
@@ -117,7 +128,8 @@ namespace InventaSketch.AddIn
                 elements += report.Elements;
                 changed += report.Changed;
                 lines.AddRange(report.Lines.Select(l => l.Get(lang)));
-                if (!ReferenceEquals(doc, unit.Doc)) OnSlide.SketchUnits.Replace(slide, unit, doc, registry, lang);
+                if (!ReferenceEquals(doc, unit.Doc) && OnSlide.SketchUnits.Replace(slide, unit, doc, registry, lang) is null)
+                    return (lang == Lang.De ? "Bereinigung bei folgender Form unterbrochen: " : "Cleaning stopped at shape: ") + unit.Shape.Name;
             }
             Log.Info($"Clean slides ({choice.Scope}, {options.Mode}, seed {options.Seed}): {changed} of {elements} element(s) changed");
             var head = lang == Lang.De
@@ -127,6 +139,19 @@ namespace InventaSketch.AddIn
                 ? "Native PowerPoint-Diagramme und -Tabellen, Notizen, Kommentare und Dokumenteigenschaften werden nicht verändert."
                 : "Native PowerPoint charts and tables, notes, comments and document properties are not changed.";
             return head + "\n\n" + string.Join("\n", lines.Distinct().Take(12)) + "\n\n" + note;
+        }
+
+        private static bool HasSketchParts(PowerPoint.Shape shape)
+        {
+            if (!string.IsNullOrEmpty(shape.Tags["ISK_ID"]) || !string.IsNullOrEmpty(shape.Tags["ISK_UNIT"]) ||
+                shape.Name.StartsWith("ISK:", StringComparison.OrdinalIgnoreCase) ||
+                System.Text.RegularExpressions.Regex.IsMatch(shape.Name, @"^isk-part-[0-9]+-[0-9a-f]{6}$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                return true;
+            if (shape.Type != Office.MsoShapeType.msoGroup) return false;
+            var children = shape.GroupItems;
+            for (var i = 1; i <= children.Count; i++)
+                if (HasSketchParts(children[i])) return true;
+            return false;
         }
     }
 }

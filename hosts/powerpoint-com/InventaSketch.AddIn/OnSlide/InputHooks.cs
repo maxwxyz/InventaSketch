@@ -25,9 +25,15 @@ namespace InventaSketch.AddIn.OnSlide
         private bool _addinOwnsLeft;
         private bool _addinOwnsRight;
         private bool _uninstallPending;
+        private readonly Func<int, HookProc, IntPtr, uint, IntPtr> _install;
+        private readonly Func<IntPtr, bool> _unhook;
 
-        public InputHooks()
+        public InputHooks() : this(SetWindowsHookEx, UnhookWindowsHookEx) { }
+
+        internal InputHooks(Func<int, HookProc, IntPtr, uint, IntPtr> install, Func<IntPtr, bool> unhook)
         {
+            _install = install;
+            _unhook = unhook;
             _mouseProc = MouseProc;
             _keyboardProc = KeyboardProc;
         }
@@ -53,16 +59,21 @@ namespace InventaSketch.AddIn.OnSlide
             _hostOwnsLeft = GetAsyncKeyState(VK_LBUTTON) < 0;
             _hostOwnsRight = GetAsyncKeyState(VK_RBUTTON) < 0;
             _addinOwnsLeft = _addinOwnsRight = false;
-            _mouseHook = SetWindowsHookEx(WH_MOUSE, _mouseProc, IntPtr.Zero, thread);
-            _keyboardHook = SetWindowsHookEx(WH_KEYBOARD, _keyboardProc, IntPtr.Zero, thread);
-            if (_mouseHook == IntPtr.Zero || _keyboardHook == IntPtr.Zero) Log.Info("Hook could not be installed, error " + Marshal.GetLastWin32Error());
+            _mouseHook = _install(WH_MOUSE, _mouseProc, IntPtr.Zero, thread);
+            if (_mouseHook != IntPtr.Zero && _keyboardHook == IntPtr.Zero)
+                _keyboardHook = _install(WH_KEYBOARD, _keyboardProc, IntPtr.Zero, thread);
+            if (_mouseHook == IntPtr.Zero || _keyboardHook == IntPtr.Zero)
+            {
+                Log.Info("Hook could not be installed, error " + Marshal.GetLastWin32Error());
+                RemoveHooks();
+            }
         }
 
         /// <summary>Only the keyboard hook (a permanent shortcut such as Ctrl+Space; the mouse stays untouched).</summary>
         public void InstallKeyboard()
         {
             if (_keyboardHook != IntPtr.Zero) return;
-            _keyboardHook = SetWindowsHookEx(WH_KEYBOARD, _keyboardProc, IntPtr.Zero, GetCurrentThreadId());
+            _keyboardHook = _install(WH_KEYBOARD, _keyboardProc, IntPtr.Zero, GetCurrentThreadId());
             if (_keyboardHook == IntPtr.Zero) Log.Info("Keyboard hook could not be installed, error " + Marshal.GetLastWin32Error());
         }
 
@@ -74,13 +85,24 @@ namespace InventaSketch.AddIn.OnSlide
                 _uninstallPending = true;
                 return;
             }
+            RemoveHooks();
+        }
+
+        private void RemoveHooks()
+        {
             _uninstallPending = false;
-            if (_mouseHook != IntPtr.Zero) UnhookWindowsHookEx(_mouseHook);
-            if (_keyboardHook != IntPtr.Zero) UnhookWindowsHookEx(_keyboardHook);
+            if (_mouseHook != IntPtr.Zero) _unhook(_mouseHook);
+            if (_keyboardHook != IntPtr.Zero) _unhook(_keyboardHook);
             _mouseHook = _keyboardHook = IntPtr.Zero;
         }
 
-        public void Dispose() => Uninstall();
+        public void Dispose()
+        {
+            Mouse = null;
+            KeyDown = null;
+            Reset = null;
+            RemoveHooks();
+        }
 
         private IntPtr MouseProc(int nCode, IntPtr wParam, IntPtr lParam)
         {

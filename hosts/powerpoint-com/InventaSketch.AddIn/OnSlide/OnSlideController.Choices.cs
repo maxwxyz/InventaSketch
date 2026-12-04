@@ -39,15 +39,22 @@ namespace InventaSketch.AddIn.OnSlide
             public string? BarIcon { get; init; }
         }
 
-        /// <summary>Option pictures rendered from engine previews (<see cref="ContextAction.Preview"/>), by action id and size.</summary>
+        /// <summary>Option pictures rendered from engine previews, including the active series colour and geometry.</summary>
         private readonly Dictionary<string, Bitmap> _previewCache = new(StringComparer.Ordinal);
+
+        internal static string PreviewKey(IReadOnlyList<Primitive> prims, int size) => size + "#" + SvgRenderer.RenderPrimitives(prims);
+
+        private void ClearPreviewCache()
+        {
+            foreach (var bitmap in _previewCache.Values) bitmap.Dispose();
+            _previewCache.Clear();
+        }
 
         private Bitmap? PreviewBitmap(ContextAction a, int size)
         {
             if (a.Preview is not { Count: > 0 } prims) return null;
-            var key = a.Id + "#" + size + "#" + prims.Count + "#" + (Prim.Bounds(prims)?.ToString() ?? "");
+            var key = PreviewKey(prims, size);
             if (_previewCache.TryGetValue(key, out var bmp)) return bmp;
-            if (_previewCache.Count > 400) { foreach (var b in _previewCache.Values) b.Dispose(); _previewCache.Clear(); }
             try
             {
                 // As thick as the bar pictograms (IconPainter: 1.7 on its 24 grid), so pictures and pictograms look alike.

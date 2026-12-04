@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using InventaSketch.Engine;
 using Office = Microsoft.Office.Core;
 using PowerPoint = Microsoft.Office.Interop.PowerPoint;
@@ -24,26 +25,46 @@ namespace InventaSketch.AddIn
         public PowerPoint.Shape? DrawUnit(PlanUnit unit)
         {
             var created = new List<PowerPoint.Shape>();
-            foreach (var op in unit.Ops) Draw(op, created);
-            if (created.Count == 0) return null;
-            PowerPoint.Shape result;
-            if (created.Count == 1) result = created[0];
-            else
+            try
             {
-                var names = created.Select(s => s.Name).ToArray();
-                result = _shapes.Range(names).Group();
+                foreach (var op in unit.Ops)
+                {
+                    var owner = op.Op == "group" && op.Tag is string id && unit.ObjectIds.Contains(id) ? id : null;
+                    Draw(op, created, owner);
+                }
+                if (created.Count == 0) return null;
+                var result = created.Count == 1 ? created[0] : Group(created, 0);
+                result.Name = unit.Name;
+                result.Tags.Add("ISK_ID", unit.Id);
+                result.Tags.Add("ISK_TYPE", unit.Type);
+                result.Tags.Add("ISK_MODEL", unit.Payload);
+                OnSlide.DocumentMirror.MarkLeaves(result, unit.Name, unit.Payload);
+                return result;
             }
-            result.Name = unit.Name;
-            result.Tags.Add("ISK_ID", unit.Id);
-            result.Tags.Add("ISK_TYPE", unit.Type);
-            result.Tags.Add("ISK_MODEL", unit.Payload);
-            return result;
+            catch
+            {
+                // PowerPoint creates shapes immediately. Discard only this unit's unfinished shapes.
+                for (var i = created.Count - 1; i >= 0; i--)
+                    try { created[i].Delete(); }
+                    catch (COMException ex) { Log.Error("Rollback native drawing", ex); }
+                throw;
+            }
         }
 
-        private void Draw(PlanOp op, List<PowerPoint.Shape> created)
+        private PowerPoint.Shape Group(List<PowerPoint.Shape> created, int first)
+        {
+            var group = _shapes.Range(created.Skip(first).Select(s => s.Name).ToArray()).Group();
+            created.RemoveRange(first, created.Count - first);
+            return Named(created, group);
+        }
+
+        private void Draw(PlanOp op, List<PowerPoint.Shape> created, string? owner)
         {
             var first = created.Count;
-            DrawOp(op, created);
+            DrawOp(op, created, owner);
+            // PowerPoint can flatten an inner group when grouping it with the next object. Its leaves survive.
+            if (op.Op != "group" && owner is not null)
+                for (var i = first; i < created.Count; i++) created[i].Tags.Add(OnSlide.NativeFormat.ObjectTag, owner);
             // Every leaf shape remembers its part key (charts v2: "series.0", "axis.x" …), so formatting one curve with
             // PowerPoint's tools changes that part only (NativeFormat.Fold). Group ops carry the object id, not a part.
             if (op.Op != "group" && !string.IsNullOrEmpty(op.Tag))
@@ -54,22 +75,21 @@ namespace InventaSketch.AddIn
                 }
         }
 
-        private void DrawOp(PlanOp op, List<PowerPoint.Shape> created)
+        private void DrawOp(PlanOp op, List<PowerPoint.Shape> created, string? owner)
         {
             switch (op.Op)
             {
                 case "group":
                     {
-                        var inner = new List<PowerPoint.Shape>();
-                        foreach (var c in op.Children ?? new List<PlanOp>()) Draw(c, inner);
-                        if (inner.Count == 1) created.Add(inner[0]);
-                        else if (inner.Count > 1) created.Add(Named(_shapes.Range(inner.Select(s => s.Name).ToArray()).Group()));
+                        var first = created.Count;
+                        foreach (var c in op.Children ?? new List<PlanOp>()) Draw(c, created, owner);
+                        if (created.Count - first > 1) Group(created, first);
                         break;
                     }
                 case "rect":
                     {
                         var type = op.Radius is > 0 ? Office.MsoAutoShapeType.msoShapeRoundedRectangle : Office.MsoAutoShapeType.msoShapeRectangle;
-                        var s = Named(_shapes.AddShape(type, F(op.X), F(op.Y), Math.Max(0.1f, F(op.W)), Math.Max(0.1f, F(op.H))));
+                        var s = Named(created, _shapes.AddShape(type, F(op.X), F(op.Y), Math.Max(0.1f, F(op.W)), Math.Max(0.1f, F(op.H))));
                         // The rounded rectangle's adjustment is the corner radius as a fraction of the shorter side
                         // (PowerPoint's default 1/6 would ignore the plan's radius).
                         var shortSide = Math.Min(F(op.W), F(op.H));
@@ -80,31 +100,27 @@ namespace InventaSketch.AddIn
                         }
                         Style(s, op, closed: true);
                         Rotate(s, op);
-                        created.Add(s);
                         break;
                     }
                 case "ellipse":
                     {
-                        var s = Named(_shapes.AddShape(Office.MsoAutoShapeType.msoShapeOval, F(op.X), F(op.Y), Math.Max(0.1f, F(op.W)), Math.Max(0.1f, F(op.H))));
+                        var s = Named(created, _shapes.AddShape(Office.MsoAutoShapeType.msoShapeOval, F(op.X), F(op.Y), Math.Max(0.1f, F(op.W)), Math.Max(0.1f, F(op.H))));
                         Style(s, op, closed: true);
                         Rotate(s, op);
-                        created.Add(s);
                         break;
                     }
                 case "shape":
                     {
                         var type = op.Shape == "diamond" ? Office.MsoAutoShapeType.msoShapeDiamond : Office.MsoAutoShapeType.msoShapeIsoscelesTriangle;
-                        var s = Named(_shapes.AddShape(type, F(op.X), F(op.Y), Math.Max(0.1f, F(op.W)), Math.Max(0.1f, F(op.H))));
+                        var s = Named(created, _shapes.AddShape(type, F(op.X), F(op.Y), Math.Max(0.1f, F(op.W)), Math.Max(0.1f, F(op.H))));
                         Style(s, op, closed: true);
                         Rotate(s, op);
-                        created.Add(s);
                         break;
                     }
                 case "line":
                     {
-                        var s = Named(_shapes.AddLine(F(op.X1), F(op.Y1), F(op.X2), F(op.Y2)));
+                        var s = Named(created, _shapes.AddLine(F(op.X1), F(op.Y1), F(op.X2), F(op.Y2)));
                         Style(s, op, closed: false);
-                        created.Add(s);
                         break;
                     }
                 case "polyline":
@@ -115,21 +131,17 @@ namespace InventaSketch.AddIn
                         for (var i = 1; i < pts.Count; i++)
                             b.AddNodes(Office.MsoSegmentType.msoSegmentLine, Office.MsoEditingType.msoEditingAuto, (float)pts[i][0], (float)pts[i][1]);
                         if (op.Closed == true) b.AddNodes(Office.MsoSegmentType.msoSegmentLine, Office.MsoEditingType.msoEditingAuto, (float)pts[0][0], (float)pts[0][1]);
-                        var s = Named(b.ConvertToShape());
+                        var s = Named(created, b.ConvertToShape());
                         Style(s, op, closed: op.Closed == true);
-                        created.Add(s);
                         break;
                     }
                 case "freeform":
-                    foreach (var s in Freeforms(op))
-                    {
+                    foreach (var s in Freeforms(op, created))
                         Style(s.Shape, op, closed: s.Closed);
-                        created.Add(s.Shape);
-                    }
                     break;
                 case "text":
                     {
-                        var s = Named(_shapes.AddTextbox(Office.MsoTextOrientation.msoTextOrientationHorizontal, F(op.X), F(op.Y), Math.Max(1f, F(op.W)), Math.Max(1f, F(op.H))));
+                        var s = Named(created, _shapes.AddTextbox(Office.MsoTextOrientation.msoTextOrientationHorizontal, F(op.X), F(op.Y), Math.Max(1f, F(op.W)), Math.Max(1f, F(op.H))));
                         var tf = s.TextFrame;
                         // AutoSize first: a new text box fits itself to its (empty) text, so switching off word wrap
                         // while AutoSize is on shrinks it, and centred text would end up half a box too far left.
@@ -153,18 +165,16 @@ namespace InventaSketch.AddIn
                             _ => PowerPoint.PpParagraphAlignment.ppAlignCenter,
                         };
                         Rotate(s, op);
-                        created.Add(s);
                         break;
                     }
                 case "svg":
                     {
                         if (string.IsNullOrEmpty(op.Svg)) break;
                         var file = Path.Combine(Path.GetTempPath(), "isk-" + Guid.NewGuid().ToString("N") + ".svg");
-                        File.WriteAllText(file, op.Svg);
                         try
                         {
-                            var s = Named(_shapes.AddPicture(file, Office.MsoTriState.msoFalse, Office.MsoTriState.msoTrue, F(op.X), F(op.Y), F(op.W), F(op.H)));
-                            created.Add(s);
+                            File.WriteAllText(file, op.Svg);
+                            Named(created, _shapes.AddPicture(file, Office.MsoTriState.msoFalse, Office.MsoTriState.msoTrue, F(op.X), F(op.Y), F(op.W), F(op.H)));
                         }
                         finally
                         {
@@ -179,7 +189,7 @@ namespace InventaSketch.AddIn
         }
 
         /// <summary>Splits a segment list at every move-to and builds one freeform per sub-path.</summary>
-        private IEnumerable<(PowerPoint.Shape Shape, bool Closed)> Freeforms(PlanOp op)
+        private IEnumerable<(PowerPoint.Shape Shape, bool Closed)> Freeforms(PlanOp op, List<PowerPoint.Shape> created)
         {
             var segs = op.Segments ?? new List<PlanSeg>();
             var start = 0;
@@ -209,24 +219,27 @@ namespace InventaSketch.AddIn
                             break;
                     }
                 }
-                yield return (Named(b.ConvertToShape()), closed || op.Closed == true);
+                yield return (Named(created, b.ConvertToShape()), closed || op.Closed == true);
             }
         }
 
-        private PowerPoint.Shape Named(PowerPoint.Shape s)
+        private PowerPoint.Shape Named(List<PowerPoint.Shape> created, PowerPoint.Shape s)
         {
+            created.Add(s);
             s.Name = "isk-part-" + (++_counter).ToString(CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N").Substring(0, 6);
             return s;
         }
 
         private static void Style(PowerPoint.Shape s, PlanOp op, bool closed)
         {
+            var transparency = (float)(1 - Math.Max(0, Math.Min(1, op.Opacity ?? 1)));
             var stroke = op.Stroke;
             if (stroke is null || stroke.Weight <= 0) s.Line.Visible = Office.MsoTriState.msoFalse;
             else
             {
                 s.Line.Visible = Office.MsoTriState.msoTrue;
                 s.Line.ForeColor.RGB = Rgb(stroke.Color);
+                if (transparency > 0) s.Line.Transparency = transparency;
                 s.Line.Weight = (float)stroke.Weight;
                 s.Line.DashStyle = stroke.Dash switch
                 {
@@ -251,7 +264,7 @@ namespace InventaSketch.AddIn
                 s.Fill.Visible = Office.MsoTriState.msoTrue;
                 s.Fill.Solid();
                 s.Fill.ForeColor.RGB = Rgb(fill.Color);
-                if (op.Opacity is double o && o < 1) s.Fill.Transparency = (float)(1 - o);
+                s.Fill.Transparency = transparency;
             }
         }
 

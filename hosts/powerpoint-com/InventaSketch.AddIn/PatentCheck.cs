@@ -17,7 +17,7 @@ namespace InventaSketch.AddIn
     internal static class PatentCheck
     {
         /// <summary>One finding on a slide: slide number (0 = document), the unit's shape name (or null) and the finding.</summary>
-        internal sealed record Item(int Slide, string? ShapeName, Finding Finding);
+        internal sealed record Item(int Slide, string? ShapeName, Finding Finding, int SlideId, int? ShapeId);
 
         /// <summary>The findings of every slide with InventaSketch elements (slides without any are skipped).</summary>
         public static List<Item> Run(PowerPoint.Presentation pres, Registry registry, PatentProfile profile)
@@ -25,35 +25,50 @@ namespace InventaSketch.AddIn
             var list = new List<Item>();
             var setup = pres.PageSetup;
             var size = new Size2(setup.SlideWidth / Geo.PtPerMm, setup.SlideHeight / Geo.PtPerMm);
-            var slides = new List<(PowerPoint.Slide Slide, IReadOnlyList<OnSlide.SketchUnit> Units, OtherPage? Numerals)>();
+            var slides = new List<(PowerPoint.Slide Slide, SlideNumbering.PhysicalPage Page, OtherPage Numerals)>();
             foreach (PowerPoint.Slide slide in pres.Slides)
             {
                 var units = OnSlide.SketchUnits.All(slide);
-                if (units.Count > 0) slides.Add((slide, units, SlideNumbering.Of(slide.SlideIndex, units)));
+                if (units.Count == 0) continue;
+                var page = SlideNumbering.Inspect(units);
+                slides.Add((slide, page, OtherPage.Of(slide.SlideIndex.ToString(System.Globalization.CultureInfo.InvariantCulture), page.Doc)));
             }
-            foreach (var (slide, units, mine) in slides)
+            foreach (var (slide, page, mine) in slides)
             {
-                var doc = SketchDocument.Create(size);
-                var seen = new HashSet<string>(StringComparer.Ordinal);
-                doc = Edits.Add(doc, doc.Pages[0].Id, units.SelectMany(u => u.Objects).Where(o => seen.Add(o.Id)).ToArray());
-                // The reference lists of the units belong to the slide (numerals placed by numbering carry their entry).
-                foreach (var e in units.SelectMany(u => u.Doc.References.Values))
-                    if (!doc.References.ContainsKey(e.Numeral)) doc = Edits.SetReference(doc, e.Numeral, e.Label);
                 // The slide style (black and white, line group) is part of what the office sees.
-                doc = OnSlide.SlideStyle.Apply(slide, doc);
+                var doc = OnSlide.SlideStyle.Apply(slide, page.Doc with { Pages = new[] { page.Doc.Pages[0] with { Size = size } } });
                 // The numerals of the other slides: one numeral per part throughout the presentation.
                 var options = new PreflightOptions
                 {
-                    Elsewhere = slides.Where(x => x.Numerals is not null && !ReferenceEquals(x.Numerals, mine)).Select(x => x.Numerals!).ToList(),
+                    Elsewhere = slides.Where(x => !ReferenceEquals(x.Numerals, mine) && x.Numerals.Numerals.Count > 0).Select(x => x.Numerals).ToList(),
                     PageNames = PageNames.Slides,
                 };
-                foreach (var f in Preflight.Run(registry, doc, profile, options))
-                {
-                    var unit = f.ObjectId is null ? null : units.FirstOrDefault(u => u.Objects.Any(o => o.Id == f.ObjectId));
-                    list.Add(new Item(slide.SlideIndex, unit?.Shape.Name, f));
-                }
+                foreach (var (f, unit) in Findings(registry, page with { Doc = doc }, profile, options))
+                    list.Add(new Item(slide.SlideIndex, unit?.Shape.Name, f, slide.SlideID, unit?.Shape.Id));
             }
             return list;
+        }
+
+        internal static IEnumerable<(Finding Finding, OnSlide.SketchUnit? Unit)> Findings(Registry registry,
+            SlideNumbering.PhysicalPage page, PatentProfile profile, PreflightOptions options)
+        {
+            foreach (var finding in Preflight.Run(registry, page.Doc, profile, options))
+                if (finding.ObjectId is { } id && page.Owners.TryGetValue(id, out var owner))
+                {
+                    var mapped = finding with { ObjectId = owner.OriginalId };
+                    if (finding.RuleId == PreflightRules.LeadTarget.Id && page.Doc.Get(id)?.Attach?.FirstOrDefault() is { } target
+                        && page.AmbiguousIds.Contains(target.ObjectId))
+                        mapped = mapped with
+                        {
+                            Message = new I18nText("The lead points to an element ID shared by several PowerPoint shapes.",
+                                "Die Bezugslinie verweist auf eine Element-ID, die mehrere PowerPoint-Formen verwenden."),
+                            Suggestion = new I18nText("Select the copied shape individually, then reconnect the lead to the intended part.",
+                                "Wählen Sie die kopierte Form einzeln aus und verbinden Sie die Bezugslinie mit dem gewünschten Teil.")
+                        };
+                    yield return (mapped, owner.Unit);
+                }
+                else
+                    yield return (finding, null);
         }
     }
 
@@ -63,6 +78,7 @@ namespace InventaSketch.AddIn
         private readonly PowerPoint.Application _app;
         private readonly Registry _registry;
         private readonly Lang _lang;
+        private PowerPoint.DocumentWindow? _checkedWindow;
         private readonly ComboBox _profile = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 280 };
         private readonly ListView _list = new() { View = View.Details, FullRowSelect = true, Dock = DockStyle.Fill, HideSelection = false };
         private readonly Label _summary = new() { AutoSize = true, Padding = new Padding(0, 6, 0, 0) };
@@ -110,13 +126,16 @@ namespace InventaSketch.AddIn
 
         private void RunCheck()
         {
+            _list.BeginUpdate();
             try
             {
                 Cursor = Cursors.WaitCursor;
-                var profile = ((ProfileItem)_profile.SelectedItem!).Profile;
-                var items = PatentCheck.Run(_app.ActivePresentation, _registry, profile);
-                _list.BeginUpdate();
+                _checkedWindow = null;
                 _list.Items.Clear();
+                var profile = ((ProfileItem)_profile.SelectedItem!).Profile;
+                var window = _app.ActiveWindow;
+                var items = PatentCheck.Run(window.Presentation, _registry, profile);
+                _checkedWindow = window;
                 foreach (var i in items)
                 {
                     var kind = i.Finding.Severity switch
@@ -134,7 +153,6 @@ namespace InventaSketch.AddIn
                     if (i.Finding.Severity == Severity.Error) row.ForeColor = Color.Firebrick;
                     _list.Items.Add(row);
                 }
-                _list.EndUpdate();
                 var errors = items.Count(i => i.Finding.Severity == Severity.Error);
                 _summary.Text = items.Count == 0 ? T("No findings.", "Keine Befunde.") : T($"{items.Count} finding(s), {errors} error(s).", $"{items.Count} Befund(e), {errors} Fehler.");
                 Log.Info($"Compatibility check ({profile.Id}): {items.Count} finding(s)");
@@ -146,6 +164,7 @@ namespace InventaSketch.AddIn
             }
             finally
             {
+                _list.EndUpdate();
                 Cursor = Cursors.Default;
             }
         }
@@ -153,16 +172,30 @@ namespace InventaSketch.AddIn
         /// <summary>Goes to the finding's slide and selects its element.</summary>
         private void GoTo()
         {
-            if (_list.SelectedItems.Count == 0 || _list.SelectedItems[0].Tag is not PatentCheck.Item i || i.Slide == 0) return;
+            if (_checkedWindow is null || _list.SelectedItems.Count == 0 || _list.SelectedItems[0].Tag is not PatentCheck.Item i || i.Slide == 0) return;
             try
             {
-                _app.ActiveWindow.View.GotoSlide(i.Slide);
-                if (i.ShapeName is { } name) _app.ActivePresentation.Slides[i.Slide].Shapes[name].Select();
+                if (!Navigate(_checkedWindow, i.SlideId, i.ShapeId))
+                    _summary.Text = T("The element has changed. Run the check again.", "Das Element wurde geändert. Bitte erneut prüfen.");
             }
             catch (Exception ex)
             {
                 Log.Error("Compatibility check: go to finding", ex);
+                _summary.Text = T("The checked slide or window is no longer available.", "Die geprüfte Folie oder das Fenster ist nicht mehr verfügbar.");
             }
+        }
+
+        internal static bool Navigate(PowerPoint.DocumentWindow checkedWindow, int slideId, int? shapeId)
+        {
+            // The modeless window can outlive a slide reorder or a switch to another presentation.
+            var slide = checkedWindow.Presentation.Slides.FindBySlideID(slideId);
+            checkedWindow.Activate();
+            checkedWindow.View.GotoSlide(slide.SlideIndex);
+            if (shapeId is not int id) return true;
+            var shape = slide.Shapes.Cast<PowerPoint.Shape>().FirstOrDefault(s => s.Id == id);
+            if (shape is null) return false;
+            shape.Select();
+            return true;
         }
     }
 }

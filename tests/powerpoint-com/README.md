@@ -17,6 +17,14 @@ Screenshots go to `local-resources/powerpoint-tests/` (git-ignored). Details: [d
 | `Invoke-IskScenarios.ps1` | runs the scenarios, one fresh PowerPoint each, prints a summary |
 | `scenarios/*.ps1` | one scenario per file; first line `# Scenario: …` describes it |
 
+The `review-*` scenarios exercise model recovery, window and sidebar context, numbering, drawing rollback and
+selected-slide export. Build `tests/InventaSketch.AddIn.Tests` in Release before running them. The export scenario
+opens its generated PPTX as a ZIP and checks the embedded model data. The sidebar scenario uses the built web UI.
+
+On Windows, `Test-IskRegistration.ps1` exercises registry updates against an in-memory registry. `Test-IskInstaller.ps1`
+checks file replacement and rollback in a temporary profile. Pass `-PackageDirectory dist\InventaSketch-AddIn` to
+the latter to check the generated package's installation helper and uninstaller.
+
 ## Verify a PPTX returned by LibreOffice
 
 After the LibreOffice exchange test saves its edited copy, run the following from the repository root with PowerPoint closed.

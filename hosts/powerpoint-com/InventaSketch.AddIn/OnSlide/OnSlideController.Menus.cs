@@ -458,6 +458,17 @@ namespace InventaSketch.AddIn.OnSlide
         private void OpenPie(POINT pt, SlideView view, string? submenu = null)
         {
             if (_unit is null) return;
+            if (_inHook)
+            {
+                // The values menu reads the presentation and slide. Leave the Win32 input callback before using COM.
+                var mode = _mode;
+                var unit = _unit;
+                Post(() =>
+                {
+                    if (_mode == mode && _unit == unit && _view is { } current) OpenPie(pt, current, submenu);
+                });
+                return;
+            }
             if (submenu is null) _pieOpenedAt = (pt, DateTime.UtcNow);
             var registry = _registry();
             var pointObject = PointObject();

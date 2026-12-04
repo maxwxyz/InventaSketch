@@ -45,6 +45,25 @@
   erscheint in den Titelleisten von Eingabe- und Info-Dialog, auf der Info-Schaltfläche und der eingeklappten
   Werkzeuggruppe im Menüband sowie als Programmsymbol des Web-Hosts.
 
+## Bearbeiten und Weitergeben von Präsentationen
+
+- Die Seitenleiste und verzögerte Platzierungs- oder Bearbeitungsbefehle gehören zum ursprünglichen PowerPoint-Fenster
+  und zur ursprünglichen Folie. Ein Fenster- oder Folienwechsel verwirft veraltete Eingaben. Ein Befund der
+  Kompatibilitätsprüfung führt auch nach dem Umsortieren von Folien zur ursprünglichen Form.
+- Bei beschädigten Formdaten kann das Add-in die gespeicherte Modellkopie wiederherstellen, wenn sie zur Zeichnung passt.
+  Durch Kopieren in PowerPoint können interne Kennungen mehrfach vorkommen. Die Patentprüfung zeigt jede physische Kopie.
+  Vor Änderungen an den Bezugszeichen verlangt die Nummerierung, mehrdeutige Kennungen aufzulösen.
+- Beim Ersetzen einer Zeichnung bleiben die bisherigen Formen erhalten, bis die neuen Formen vollständig gezeichnet sind.
+  Linientransparenz und objektbezogene Formatierungen bleiben beim Gruppieren erhalten. Beim Wechsel des Dezimaltrennzeichens
+  behält der umgebende Text seine Zeichenformatierung.
+- Der PPTX-Export ausgewählter Folien übernimmt deren Modelle einschließlich älterer Web-Zeichnungen. Eingebettete
+  Modelldaten ausgeschlossener Folien werden aus der exportierten Datei entfernt.
+  Haben zwei unabhängig bearbeitete Kopien dieselbe Modellkennung und liegen beide in manuellen PowerPoint-Gruppen,
+  nennt der Export die betroffene Zeichnung. Die Gruppierung dieser Kopien aufheben und die Präsentation einmal
+  speichern, damit jede Kopie einen eigenen Modelleintrag erhält.
+- „Folien bereinigen“ prüft den gewählten Bereich vor der ersten Modelländerung. Bei einer manuell gruppierten
+  Zeichnung oder einem unlesbaren Modell nennt der Bericht Folie und Form, damit der Benutzer die Ursache beheben kann.
+
 ## Interaktion auf der Folie
 
 `OnSlide/OnSlideController` ergänzt Interaktion direkt auf der Folie nach in Slidemax bewährten Mustern:
@@ -271,7 +290,9 @@ Bibliothekselement fügt es sofort auf der Folie ein und wählt es aus.
 **Für Anwender:** `scripts\package-com.ps1` (läuft auch in `scripts\build.ps1`) baut `dist\InventaSketch-AddIn` und
 `dist\InventaSketch-AddIn-<version>.zip`: entpacken, PowerPoint schließen, `Install.cmd` doppelklicken; Entfernen
 mit `Uninstall.cmd`. Das Paket enthält die Release-Binärdateien, den Seitenleisten-Editor (`AddIn\App`) und die
-Registrierungsskripte.
+Registrierungsskripte. Bei einem Update bereitet das Installationsprogramm Binärdateien und Seitenleiste vor und
+tauscht erst dann die installierten Dateien aus. Schlägt die Registrierung fehl, stellt es den vorherigen Dateistand
+wieder her. PowerPoint muss bei der Installation und der Deinstallation geschlossen sein.
 
 **Startzeit und Schutz vor Deaktivieren.** Office misst die Startzeit von Add-ins, deaktiviert langsame und setzt dabei
 ihre Registrierung zurück. Die Modulbibliothek (etwa 0,7 s kaltes JIT) entsteht deshalb in einem Hintergrund-Thread;

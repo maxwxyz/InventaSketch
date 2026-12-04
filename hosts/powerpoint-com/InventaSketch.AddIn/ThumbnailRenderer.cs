@@ -102,7 +102,7 @@ namespace InventaSketch.AddIn
                         var fs = (t.TextStyle.Bold ? FontStyle.Bold : FontStyle.Regular) | (t.TextStyle.Italic ? FontStyle.Italic : 0) | (t.TextStyle.Underline ? FontStyle.Underline : 0);
                         using var font = new Font("Arial", (float)Math.Max(0.5, t.TextStyle.Size * 0.75), fs, GraphicsUnit.World);
                         using var brush = new SolidBrush(ink);
-                        var fmt = new StringFormat { Alignment = t.TextStyle.Anchor switch { TextAnchor.Start => StringAlignment.Near, TextAnchor.End => StringAlignment.Far, _ => StringAlignment.Center }, LineAlignment = StringAlignment.Center };
+                        using var fmt = new StringFormat { Alignment = t.TextStyle.Anchor switch { TextAnchor.Start => StringAlignment.Near, TextAnchor.End => StringAlignment.Far, _ => StringAlignment.Center }, LineAlignment = StringAlignment.Center };
                         g.DrawString(t.Text, font, brush, (float)t.Position.X, (float)t.Position.Y, fmt);
                         break;
                     }

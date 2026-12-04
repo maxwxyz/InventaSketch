@@ -36,6 +36,7 @@ namespace InventaSketch.AddIn
         /// the start time of add-ins and disables slow ones. Readers wait for it; at startup only a stale ribbon cache does.
         /// </summary>
         private System.Threading.Tasks.Task<Catalog>? _catalog;
+        private readonly object _lifecycle = new();
         private Registry? _registry => _catalog?.Result.Registry;
         private List<LibraryCategory> _categories => _catalog?.Result.Categories ?? new List<LibraryCategory>();
         private Lang _lang = Lang.En;
@@ -51,28 +52,99 @@ namespace InventaSketch.AddIn
         private readonly Dictionary<string, Bitmap> _images = new();
         private OnSlide.OnSlideController? _onSlide;
         private Office.ICTPFactory? _ctpFactory;
-        private Office.CustomTaskPane? _pane;
-        private Sidebar.SidebarBridge? _bridge;
+        private readonly Dictionary<int, Sidebar.SidebarBridge> _panes = new();
+        private Office.COMAddIn? _comAddIn;
+        [ThreadStatic] private static bool _checkingAssembly;
 
         static Connect()
         {
-            // Load dependencies (System.Text.Json and its helpers) from the add-in folder regardless of the requested
-            // version: POWERPNT.EXE.config has no binding redirects for us.
+            // POWERPNT.EXE.config has no binding redirects for our private dependencies. Other add-ins share this event.
             AppDomain.CurrentDomain.AssemblyResolve += ResolveFromAddInDirectory;
         }
 
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         internal static Assembly? ResolveFromAddInDirectory(object? sender, ResolveEventArgs args)
         {
+            if (_checkingAssembly) return null;
+            _checkingAssembly = true;
             try
             {
-                var dir = Path.GetDirectoryName(typeof(Connect).Assembly.Location)!;
-                var file = Path.Combine(dir, new AssemblyName(args.Name).Name + ".dll");
-                return File.Exists(file) ? Assembly.LoadFrom(file) : null;
+                // Framework JIT and reflection binds can omit RequestingAssembly, including the JSON reference
+                // first touched by Enum formatting during Office startup. The nearest managed caller still owns it.
+                var requester = args.RequestingAssembly ?? CallingAssemblyOfBind();
+                if (requester is null || requester.IsDynamic) return null;
+                var entry = typeof(Connect).Assembly;
+                var directory = AssemblyDirectory(entry);
+                if (directory is null || !InAddInChain(requester, entry, directory)) return null;
+                var requested = new AssemblyName(args.Name);
+                if (!requester.GetReferencedAssemblies().Any(r => SameAssembly(r, requested))) return null;
+                var file = Path.Combine(directory, requested.Name + ".dll");
+                if (!File.Exists(file) || !SameAssembly(AssemblyName.GetAssemblyName(file), requested)) return null;
+                var loaded = Assembly.LoadFrom(file);
+                return string.Equals(AssemblyDirectory(loaded), directory, StringComparison.OrdinalIgnoreCase) ? loaded : null;
             }
             catch
             {
                 return null;
             }
+            finally { _checkingAssembly = false; }
+        }
+
+        private static Assembly? CallingAssemblyOfBind()
+        {
+            var belowHandler = false;
+            foreach (var frame in new System.Diagnostics.StackTrace().GetFrames() ?? Array.Empty<System.Diagnostics.StackFrame>())
+            {
+                var method = frame.GetMethod();
+                if (method is null) continue;
+                if (!belowHandler)
+                {
+                    belowHandler = method.DeclaringType == typeof(Connect) && method.Name == nameof(ResolveFromAddInDirectory);
+                    continue;
+                }
+                var assembly = method.Module.Assembly;
+                if (assembly != typeof(object).Assembly) return assembly;
+            }
+            return null;
+        }
+
+        private static string? AssemblyDirectory(Assembly assembly)
+        {
+            // In a shadow-copy domain, siblings have separate cache directories but share their deployment directory.
+            var path = AppDomain.CurrentDomain.ShadowCopyFiles && Uri.TryCreate(assembly.EscapedCodeBase, UriKind.Absolute, out var uri) && uri.IsFile
+                ? uri.LocalPath : assembly.Location;
+            return string.IsNullOrEmpty(path) ? null : Path.GetDirectoryName(path);
+        }
+
+        // A version redirect is intentional. Name, culture and signing identity must still match the declared reference.
+        private static bool SameAssembly(AssemblyName a, AssemblyName b) =>
+            string.Equals(a.Name, b.Name, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(a.CultureName ?? "", b.CultureName ?? "", StringComparison.OrdinalIgnoreCase) &&
+            // Use the Framework System.Core implementation. Span's SequenceEqual would itself require System.Memory/Unsafe.
+            Enumerable.SequenceEqual(a.GetPublicKeyToken() ?? Array.Empty<byte>(), b.GetPublicKeyToken() ?? Array.Empty<byte>());
+
+        private static bool InAddInChain(Assembly requester, Assembly entry, string directory)
+        {
+            if (requester == entry) return true;
+            if (!string.Equals(AssemblyDirectory(requester), directory, StringComparison.OrdinalIgnoreCase)) return false;
+            // Dependencies can load normally before requesting a redirect of their own. Follow the reference graph of
+            // already loaded assemblies; walking it must never start another bind inside AssemblyResolve.
+            var byName = AppDomain.CurrentDomain.GetAssemblies().Where(a => !a.IsDynamic)
+                .ToLookup(a => a.GetName().Name, StringComparer.OrdinalIgnoreCase);
+            var seen = new HashSet<Assembly> { entry };
+            var queue = new Queue<Assembly>();
+            queue.Enqueue(entry);
+            while (queue.Count > 0)
+                foreach (var reference in queue.Dequeue().GetReferencedAssemblies())
+                    foreach (var candidate in byName[reference.Name])
+                    {
+                        if (seen.Contains(candidate) || !SameAssembly(reference, candidate.GetName()) ||
+                            !string.Equals(AssemblyDirectory(candidate), directory, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (candidate == requester) return true;
+                        seen.Add(candidate);
+                        queue.Enqueue(candidate);
+                    }
+            return false;
         }
 
         // ------------------------------------------------------------------ IDTExtensibility2
@@ -84,41 +156,31 @@ namespace InventaSketch.AddIn
             {
                 _app = (PowerPoint.Application)application;
                 _lang = DetectLanguage(_app);
+                var language = _lang;
                 _catalog = System.Threading.Tasks.Task.Run(BuildCatalog);
                 // After startup: refresh the ribbon cache and keep Office from disabling the add-in (Slidemax B80).
                 _catalog.ContinueWith(t =>
                 {
                     if (t.Status != System.Threading.Tasks.TaskStatus.RanToCompletion) { Log.Error("Library", t.Exception); return; }
-                    RibbonCache.Store(_lang, () => RibbonXml());
-                    Resilience.Apply("startup");
+                    RibbonCache.Store(language, () => new Connect { _lang = language, _catalog = t }.RibbonXml());
+                    lock (_lifecycle)
+                        if (_catalog == t) Resilience.Apply("startup");
                     Log.Info($"Library ready: {t.Result.Registry.Library.Count} items in {t.Result.Categories.Count} categories, {watch.ElapsedMilliseconds} ms after connect");
                 });
-                if (addInInst is Office.COMAddIn comAddIn) comAddIn.Object = new Automation(this);
+                _comAddIn = addInInst as Office.COMAddIn;
+                if (_comAddIn is not null) _comAddIn.Object = new Automation(this);
                 _onSlide = new OnSlide.OnSlideController(_app, () => _registry!, () => _lang);
-                _bridge = new Sidebar.SidebarBridge(_app, () => _registry!, () => _lang, InsertNow);
-                _onSlide.UnitArmed += u => _bridge.UnitSelected(u);
+                _onSlide.UnitArmed += UnitArmed;
                 _onSlide.PlanScaleRequested += SetPlanScale;
-                _onSlide.MotionToggled += () => _ribbon?.InvalidateControl("IskMotion");
-                // Units deleted on the slide (Delete key, cut, undo) also leave the sidebar editor.
-                _app.SlideSelectionChanged += _ =>
-                {
-                    try { InvalidateSlideStyle(); }
-                    catch (Exception ex) { Log.Error("Slide style controls", ex); }
-                };
-                _app.WindowSelectionChange += _ =>
-                {
-                    try
-                    {
-                        if (_pane?.Visible == true && CurrentSlide(_app) is PowerPoint.Slide slide) _bridge.SlideUnits(slide);
-                    }
-                    catch (Exception ex) { Log.Error("Sidebar slide units", ex); }
-                    _ribbon?.InvalidateControl("IskAllCaps");
-                };
-                // Model exchange with LibreOffice: mirror the models into document properties on save, adopt
-                // LibreOffice-drawn units on open.
-                _app.PresentationBeforeSave += (PowerPoint.Presentation pres, ref bool cancel) => MirrorModels(pres);
+                _onSlide.MotionToggled += MotionToggled;
+                _app.SlideSelectionChanged += SlideSelectionChanged;
+                _app.WindowSelectionChange += WindowSelectionChanged;
+                _app.WindowActivate += WindowActivated;
+                _app.WindowDeactivate += WindowDeactivated;
+                _app.PresentationBeforeSave += BeforeSave;
                 _app.AfterPresentationOpen += AdoptUnits;
-                _app.PresentationClose += OnSlide.ThresholdHistory.Close;
+                _app.PresentationClose += PresentationClosed;
+                if (connectMode == 0) OnStartupComplete(ref custom); // ext_cm_AfterStartup: documents may already be open.
                 Log.Info($"Connected: InventaSketch {typeof(Connect).Assembly.GetName().Version}, PowerPoint {_app.Version}, "
                     + $"{(Environment.Is64BitProcess ? 64 : 32)} bit, CLR {Environment.Version}, language {_lang}, "
                     + $"mode {connectMode}, {watch.ElapsedMilliseconds} ms");
@@ -126,16 +188,113 @@ namespace InventaSketch.AddIn
             catch (Exception ex)
             {
                 Log.Error("OnConnection", ex);
+                OnDisconnection(1, ref custom); // Office is still running after a failed connection.
             }
         }
 
         public void OnDisconnection(int removeMode, ref Array custom)
         {
-            try { _onSlide?.Dispose(); } catch (Exception ex) { Log.Error("OnSlide dispose", ex); }
-            _onSlide = null;
+            var app = _app;
+            lock (_lifecycle) _catalog = null;
+            if (app is not null)
+            {
+                // Office can disconnect an event source during shutdown. Still release the remaining subscriptions.
+                Cleanup(() => app.SlideSelectionChanged -= SlideSelectionChanged);
+                Cleanup(() => app.WindowSelectionChange -= WindowSelectionChanged);
+                Cleanup(() => app.WindowActivate -= WindowActivated);
+                Cleanup(() => app.WindowDeactivate -= WindowDeactivated);
+                Cleanup(() => app.PresentationBeforeSave -= BeforeSave);
+                Cleanup(() => app.AfterPresentationOpen -= AdoptUnits);
+                Cleanup(() => app.PresentationClose -= PresentationClosed);
+            }
+            if (_onSlide is { } controller)
+            {
+                controller.UnitArmed -= UnitArmed;
+                controller.PlanScaleRequested -= SetPlanScale;
+                controller.MotionToggled -= MotionToggled;
+                Cleanup(controller.Dispose);
+                _onSlide = null;
+            }
+            foreach (var key in _panes.Keys.ToArray()) RemovePane(key);
+            Cleanup(() => _patentForm?.Close());
+            _patentForm = null;
+            // At ext_dm_HostShutdown (0), PowerPoint has already closed the automation slot and rejects its setter.
+            if (removeMode != 0 && _comAddIn is { } comAddIn) Cleanup(() => comAddIn.Object = null);
+            _comAddIn = null;
+            _ctpFactory = null;
+            _ribbon = null;
             foreach (var b in _images.Values) b.Dispose();
             _images.Clear();
             _app = null;
+        }
+
+        private static void Cleanup(Action action)
+        {
+            try { action(); } catch (Exception ex) { Log.Error("Disconnect from PowerPoint", ex); }
+        }
+
+        private void BeforeSave(PowerPoint.Presentation pres, ref bool cancel) => MirrorModels(pres);
+        private void MotionToggled() => _ribbon?.InvalidateControl("IskMotion");
+
+        private void UnitArmed(OnSlide.SketchUnit unit)
+        {
+            try { ActivePane()?.UnitSelected(unit); }
+            catch (Exception ex) { Log.Error("Sidebar unit selection", ex); }
+        }
+
+        private void SlideSelectionChanged(PowerPoint.SlideRange range)
+        {
+            try
+            {
+                InvalidateSlideStyle();
+                if (ActivePane() is { } bridge && bridge.Pane.Visible) bridge.PushCurrentSelection();
+            }
+            catch (Exception ex) { Log.Error("Slide change", ex); }
+        }
+
+        private void WindowSelectionChanged(PowerPoint.Selection selection)
+        {
+            try
+            {
+                if (ActivePane() is { } bridge && bridge.Pane.Visible && bridge.Window.View.Slide is PowerPoint.Slide slide)
+                    bridge.SlideUnits(slide);
+                _ribbon?.InvalidateControl("IskAllCaps");
+            }
+            catch (Exception ex) { Log.Error("Window selection", ex); }
+        }
+
+        private void WindowActivated(PowerPoint.Presentation pres, PowerPoint.DocumentWindow window)
+        {
+            try
+            {
+                if (_panes.Count != 0 && _app is not null)
+                {
+                    var open = new HashSet<int>();
+                    foreach (PowerPoint.DocumentWindow existing in _app.Windows) open.Add(existing.HWND);
+                    foreach (var key in _panes.Keys.Where(key => !open.Contains(key)).ToArray()) RemovePane(key);
+                }
+                if (PaneFor(window) is { } bridge && bridge.Pane.Visible) bridge.PushCurrentSelection();
+                _ribbon?.InvalidateControl("IskEditor");
+                InvalidateSlideStyle();
+            }
+            catch (Exception ex) { Log.Error("Activate document window", ex); }
+        }
+
+        private void WindowDeactivated(PowerPoint.Presentation pres, PowerPoint.DocumentWindow window)
+        {
+            try { PaneFor(window)?.InvalidateContext(); }
+            catch (Exception ex) { Log.Error("Deactivate document window", ex); }
+        }
+
+        private void PresentationClosed(PowerPoint.Presentation pres)
+        {
+            try
+            {
+                OnSlide.ThresholdHistory.Close(pres);
+                foreach (var key in _panes.Where(p => p.Value.Presentation.Equals(pres)).Select(p => p.Key).ToArray())
+                    RemovePane(key);
+            }
+            catch (Exception ex) { Log.Error("Close document panes", ex); }
         }
 
         public void OnAddInsUpdate(ref Array custom) { }
@@ -807,7 +966,7 @@ namespace InventaSketch.AddIn
                         {
                             AddInSettings.HiddenModules = hidden;
                             _ribbon?.Invalidate();
-                            _bridge?.PushHiddenModules();
+                            foreach (var bridge in _panes.Values) bridge.PushHiddenModules();
                         }
                         break;
                 }
@@ -855,12 +1014,12 @@ namespace InventaSketch.AddIn
         {
             var units = new List<OnSlide.SketchUnit>();
             if (_app is null || CurrentSlide(_app) is not PowerPoint.Slide slide) return (units, false);
-            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var seen = new HashSet<int>();
             void Collect(PowerPoint.Shape s)
             {
                 if (OnSlide.SketchUnits.IsUnit(s))
                 {
-                    if (OnSlide.SketchUnits.Read(s) is { } u && seen.Add(u.Id)) units.Add(u);
+                    if (seen.Add(s.Id) && OnSlide.SketchUnits.Read(s) is { } u) units.Add(u);
                     return;
                 }
                 if (s.Type == Office.MsoShapeType.msoGroup)
@@ -898,9 +1057,12 @@ namespace InventaSketch.AddIn
             var sb = new StringBuilder("<menu xmlns=\"http://schemas.microsoft.com/office/2009/07/customui\">");
             try
             {
+                var ambiguous = false;
                 var commands = _registry is not null && _app is not null && CurrentSlide(_app) is PowerPoint.Slide slide
-                    ? SlideNumbering.Commands(_registry, slide) : Array.Empty<InventaSketch.Modules.Patent.PageCommand>();
-                if (commands.Count == 0)
+                    ? SlideNumbering.Commands(_registry, slide, out ambiguous) : Array.Empty<InventaSketch.Modules.Patent.PageCommand>();
+                if (ambiguous)
+                    sb.Append("<button id=\"IskNumberPartsCopies\" label=\"").Append(L(SlideNumbering.CopyNotice.Get(_lang))).Append("\" enabled=\"false\" />");
+                else if (commands.Count == 0)
                     sb.Append("<button id=\"IskNumberPartsNone\" label=\"").Append(L(T("No parts on this slide", "Auf dieser Folie gibt es keine Teile"))).Append("\" enabled=\"false\" />");
                 else if (!commands.Any(c => c.IsEnabled))
                     sb.Append("<button id=\"IskNumberPartsDone\" label=\"").Append(L(T("Every part on this slide has a numeral", "Jedes Teil dieser Folie hat ein Bezugszeichen"))).Append("\" enabled=\"false\" />");
@@ -935,15 +1097,17 @@ namespace InventaSketch.AddIn
             try
             {
                 var (units, selection) = ExportScope();
-                var doc = OnSlide.SketchUnits.Combined(units);
-                var objects = doc.ObjectsOn(doc.Pages[0]).ToList();
-                var exporters = _registry is null ? new List<IExporter>() : Exports.For(_registry, doc, objects).ToList();
                 // What the export covers, stated first: the selection (one or several elements) or the whole slide.
                 var scope = selection
                     ? (units.Count == 1 ? T("Selection: 1 element", "Auswahl: 1 Element") : T($"Selection: {units.Count} elements", $"Auswahl: {units.Count} Elemente"))
                     : T($"Slide: {units.Count} element(s)", $"Folie: {units.Count} Element(e)");
                 sb.Append("<button id=\"IskExportScope\" label=\"").Append(L(scope)).Append("\" enabled=\"false\" />");
                 sb.Append("<menuSeparator id=\"IskExportSep\" />");
+                if (DuplicateExportIds(units.Select(u => u.Id)))
+                    return sb.Append("<button id=\"IskExportCopies\" label=\"").Append(L(ExportCopiesNote())).Append("\" enabled=\"false\" /></menu>").ToString();
+                var doc = OnSlide.SketchUnits.Combined(units);
+                var objects = doc.ObjectsOn(doc.Pages[0]).ToList();
+                var exporters = _registry is null ? new List<IExporter>() : Exports.For(_registry, doc, objects).ToList();
                 if (exporters.Count == 0)
                     sb.Append("<button id=\"IskExportNone\" label=\"").Append(L(T("Nothing to export on this slide", "Auf dieser Folie gibt es nichts zu exportieren"))).Append("\" enabled=\"false\" />");
                 var i = 0;
@@ -955,6 +1119,15 @@ namespace InventaSketch.AddIn
             return sb.Append("</menu>").ToString();
         }
 
+        internal static bool DuplicateExportIds(IEnumerable<string> ids)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            return ids.Any(id => !seen.Add(id));
+        }
+
+        private string ExportCopiesNote() => T("Copies share a model ID. Select one copy to export.",
+            "Kopien teilen eine Modell-ID. Zum Exportieren eine Kopie auswählen.");
+
         /// <summary>Runs a domain export: saves the file (UTF-8; CSV with BOM for Excel) and copies the text to the clipboard.</summary>
         public void OnExport(Office.IRibbonControl control)
         {
@@ -964,6 +1137,11 @@ namespace InventaSketch.AddIn
                 var exporter = Exports.All(_registry).FirstOrDefault(e => e.Id == control.Tag);
                 if (exporter is null) return;
                 var (units, selection) = ExportScope();
+                if (DuplicateExportIds(units.Select(u => u.Id)))
+                {
+                    MessageBox.Show(ExportCopiesNote(), "InventaSketch", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
                 var doc = OnSlide.SketchUnits.Combined(units);
                 var text = exporter.Export(_registry, doc, doc.ObjectsOn(doc.Pages[0]).ToList(), _lang);
                 var slideNo = CurrentSlide(_app) is PowerPoint.Slide cs ? cs.SlideIndex : 0;
@@ -1246,7 +1424,7 @@ namespace InventaSketch.AddIn
                         // A capital A (no underline).
                         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
                         using var font = new Font("Segoe UI Semibold", 12.5f * k, FontStyle.Regular, GraphicsUnit.Pixel);
-                        var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                        using var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
                         g.DrawString("A", font, brush, new RectangleF(0, 0, size, size), fmt);
                         break;
                     }
@@ -1376,7 +1554,7 @@ namespace InventaSketch.AddIn
                                 using var font = new Font("Segoe UI Semibold", size * 0.62f, FontStyle.Regular, GraphicsUnit.Pixel);
                                 using var brush = new SolidBrush(ink);
                                 g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-                                var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                                using var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
                                 g.DrawString("A", font, brush, new RectangleF(0, 0, size, size), fmt);
                                 break;
                             }
@@ -1386,7 +1564,7 @@ namespace InventaSketch.AddIn
                                 using var font = new Font("Segoe UI", size * 0.5f, FontStyle.Bold, GraphicsUnit.Pixel);
                                 using var brush = new SolidBrush(ink);
                                 g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-                                var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                                using var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
                                 g.DrawString("AB", font, brush, new RectangleF(-size * 0.1f, 0, size * 1.2f, size), fmt);
                                 break;
                             }
@@ -2243,7 +2421,7 @@ namespace InventaSketch.AddIn
             {
                 OnEditorToggle(null!, visible);
                 _ribbon?.InvalidateControl("IskEditor");
-                return _pane?.Visible == true;
+                return ActivePane()?.Pane.Visible == true;
             });
         }
 
@@ -2308,14 +2486,11 @@ namespace InventaSketch.AddIn
         internal bool RunSidebarScript(string script)
         {
             if (_onSlide is null) return false;
-            return _onSlide.OnUi(() =>
-            {
-                var pane = Sidebar.TaskPaneControl.Current;
-                if (pane is null) return false;
-                pane.Run(script);
-                return true;
-            });
+            return _onSlide.OnUi(() => ActivePane() is { } pane && pane.Pane.Visible && pane.Content.Run(script));
         }
+
+        internal string SidebarState() => _onSlide?.OnUi(() =>
+            ActivePane() is { } pane && pane.Pane.Visible ? pane.State() : "") ?? "";
 
         private static double DeviceScale()
         {
@@ -2332,9 +2507,37 @@ namespace InventaSketch.AddIn
 
         public void CTPFactoryAvailable(Office.ICTPFactory CTPFactoryInst) => _ctpFactory = CTPFactoryInst;
 
+        private PowerPoint.DocumentWindow? RibbonWindow(Office.IRibbonControl? control) =>
+            control?.Context as PowerPoint.DocumentWindow ?? (_app is { } app && app.Windows.Count > 0 ? app.ActiveWindow : null);
+
+        private Sidebar.SidebarBridge? PaneFor(PowerPoint.DocumentWindow? window) =>
+            window is not null && _panes.TryGetValue(window.HWND, out var bridge) ? bridge : null;
+
+        private Sidebar.SidebarBridge? ActivePane() => PaneFor(RibbonWindow(null));
+
+        private void RemovePane(int key)
+        {
+            var bridge = _panes[key];
+            _panes.Remove(key);
+            Cleanup(() => bridge.Pane.VisibleStateChange -= PaneVisibilityChanged);
+            Cleanup(bridge.Dispose);
+        }
+
+        private void PaneVisibilityChanged(Office.CustomTaskPane pane)
+        {
+            try
+            {
+                var bridge = _panes.Values.FirstOrDefault(p => p.Pane.Equals(pane));
+                if (pane.Visible) bridge?.PushCurrentSelection();
+                else bridge?.InvalidateContext();
+                _ribbon?.InvalidateControl("IskEditor");
+            }
+            catch (Exception ex) { Log.Error("Sidebar visibility", ex); }
+        }
+
         public bool GetEditorPressed(Office.IRibbonControl control)
         {
-            try { return _pane?.Visible == true; }
+            try { return PaneFor(RibbonWindow(control))?.Pane.Visible == true; }
             catch { return false; }
         }
 
@@ -2342,23 +2545,34 @@ namespace InventaSketch.AddIn
         {
             try
             {
-                if (_pane is null)
+                var window = RibbonWindow(control);
+                if (window is null) return;
+                var bridge = PaneFor(window);
+                if (bridge is null)
                 {
                     if (!pressed || _ctpFactory is null || _app is null) return;
-                    var setup = _app.Presentations.Count > 0 ? _app.ActivePresentation.PageSetup : null;
-                    var w = setup is null ? 338.667 : setup.SlideWidth / Geo.PtPerMm;
-                    var h = setup is null ? 190.5 : setup.SlideHeight / Geo.PtPerMm;
-                    Sidebar.TaskPaneControl.Query = string.Format(CultureInfo.InvariantCulture, "?lang={0}&theme={1}&w={2:0.###}&h={3:0.###}",
-                        _lang == Lang.De ? "de" : "en", OfficeTheme.IsDark() ? "dark" : "light", w, h);
-                    _pane = _ctpFactory.CreateCTP("InventaSketch.AddIn.TaskPane", "InventaSketch", Type.Missing);
-                    _pane.DockPosition = Office.MsoCTPDockPosition.msoCTPDockPositionRight;
-                    // CTP width is in device pixels: scale the 400 logical px the editor needs (compact layout).
-                    _pane.Width = (int)Math.Round(400 * DeviceScale());
-                    _pane.VisibleStateChange += p => _ribbon?.InvalidateControl("IskEditor");
-                    if (_pane.ContentControl is Sidebar.TaskPaneControl content) _bridge?.Attach(content);
-                    else Log.Info("Task pane content is " + (_pane.ContentControl?.GetType().FullName ?? "null"));
+                    var setup = window.Presentation.PageSetup;
+                    var pane = _ctpFactory.CreateCTP("InventaSketch.AddIn.TaskPane", "InventaSketch", window);
+                    try
+                    {
+                        pane.DockPosition = Office.MsoCTPDockPosition.msoCTPDockPositionRight;
+                        pane.Width = (int)Math.Round(400 * DeviceScale());
+                        if (pane.ContentControl is not Sidebar.TaskPaneControl content)
+                            throw new InvalidOperationException("PowerPoint could not create the sidebar control.");
+                        content.Query = string.Format(CultureInfo.InvariantCulture, "?lang={0}&theme={1}&w={2:0.###}&h={3:0.###}",
+                            _lang == Lang.De ? "de" : "en", OfficeTheme.IsDark() ? "dark" : "light",
+                            setup.SlideWidth / Geo.PtPerMm, setup.SlideHeight / Geo.PtPerMm);
+                        bridge = new Sidebar.SidebarBridge(_app, window, pane, content, () => _registry!, () => _lang, InsertNow);
+                        pane.VisibleStateChange += PaneVisibilityChanged;
+                        _panes.Add(window.HWND, bridge);
+                    }
+                    catch
+                    {
+                        Cleanup(pane.Delete);
+                        throw;
+                    }
                 }
-                _pane.Visible = pressed;
+                bridge.Pane.Visible = pressed;
             }
             catch (Exception ex)
             {

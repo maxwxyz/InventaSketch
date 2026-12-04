@@ -34,7 +34,10 @@ $out = Join-Path $root 'dist\InventaSketch-AddIn'
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 $addin = Join-Path $out 'AddIn'
 New-Item -ItemType Directory -Force $addin | Out-Null
-Copy-Item (Join-Path $root 'hosts\powerpoint-com\InventaSketch.AddIn\bin\Release\net48\*') $addin -Recurse -Force
+$bin = Join-Path $root 'hosts\powerpoint-com\InventaSketch.AddIn\bin\Release\net48'
+Get-ChildItem -LiteralPath $bin | ForEach-Object {
+    if ($_.Name -ne 'App') { Copy-Item -LiteralPath $_.FullName -Destination $addin -Recurse -Force }
+}
 Get-ChildItem $addin -Recurse -Filter *.pdb | Remove-Item
 Get-ChildItem $addin -Recurse -Filter *.xml | Where-Object { $_.Name -like 'InventaSketch.*.xml' } | Remove-Item
 $web = Join-Path $root 'hosts\office-web\dist'
@@ -44,7 +47,7 @@ if (Test-Path (Join-Path $web 'sidebar.html')) {
 } else {
     Write-Warning 'hosts\office-web\dist\sidebar.html missing: the sidebar editor will show a hint. Build the web UI first.'
 }
-foreach ($f in 'register-com.ps1', 'unregister-com.ps1') { Copy-Item (Join-Path $PSScriptRoot $f) $out }
+foreach ($f in 'install-com-files.ps1', 'register-com.ps1', 'unregister-com.ps1') { Copy-Item (Join-Path $PSScriptRoot $f) $out }
 Copy-Item (Join-Path $root 'LICENSE') $out
 
 $install = @'
@@ -57,12 +60,10 @@ $here = Split-Path $MyInvocation.MyCommand.Path -Parent
 $target = Join-Path $env:LOCALAPPDATA 'InventaSketch\AddIn'
 $de = (Get-UICulture).TwoLetterISOLanguageName -eq 'de'
 function T([string]$en, [string]$deText) { if ($de) { $deText } else { $en } }
-if (Get-Process POWERPNT -ErrorAction SilentlyContinue) { Write-Warning (T 'PowerPoint is running. Please close PowerPoint and run the installer again.' 'PowerPoint läuft. Bitte PowerPoint schließen und die Installation erneut starten.'); exit 1 }
-if (Test-Path $target) { Remove-Item $target -Recurse -Force }
-New-Item -ItemType Directory -Force $target | Out-Null
-Copy-Item (Join-Path $here 'AddIn\*') $target -Recurse -Force
-Get-ChildItem $target -Recurse | Unblock-File
-& (Join-Path $here 'register-com.ps1') -AddInPath (Join-Path $target 'InventaSketch.AddIn.dll')
+$binaries = Join-Path $here 'AddIn'
+$sidebar = Join-Path $binaries 'App'
+if (!(Test-Path -LiteralPath $sidebar)) { $sidebar = $null }
+& (Join-Path $here 'install-com-files.ps1') -Binaries $binaries -Sidebar $sidebar
 # Ribbon cache for the first start: PowerPoint then gets the ribbon without waiting for the module library (Office
 # disables add-ins that start slowly). Runs in its own process so no file stays locked; failure only slows the first start.
 $dll = (Join-Path $target 'InventaSketch.AddIn.dll').Replace("'", "''")
@@ -73,8 +74,19 @@ Write-Host (T 'InventaSketch is installed. Start PowerPoint: tab "InventaSketch"
 '@
 Set-Content -Path (Join-Path $out 'install.ps1') -Value $install -Encoding UTF8
 
-$cmdInstall = "@echo off`r`nrem Installs InventaSketch for PowerPoint for the current user (no administrator rights). Close PowerPoint first.`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0install.ps1`"`r`necho.`r`npause`r`n"
-$cmdRemove = "@echo off`r`nrem Removes InventaSketch from PowerPoint for the current user.`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0unregister-com.ps1`"`r`nif exist `"%LOCALAPPDATA%\InventaSketch\AddIn`" rmdir /s /q `"%LOCALAPPDATA%\InventaSketch\AddIn`"`r`necho.`r`npause`r`n"
+$uninstall = @'
+$ErrorActionPreference = 'Stop'
+if (Get-Process POWERPNT -ErrorAction SilentlyContinue) {
+    if ((Get-UICulture).TwoLetterISOLanguageName -eq 'de') { throw 'Bitte PowerPoint vor der Deinstallation schließen.' }
+    throw 'Close PowerPoint before uninstalling the add-in.'
+}
+& (Join-Path $PSScriptRoot 'unregister-com.ps1')
+$target = Join-Path ([IO.Path]::GetFullPath($env:LOCALAPPDATA)) 'InventaSketch\AddIn'
+if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
+'@
+Set-Content -LiteralPath (Join-Path $out 'uninstall.ps1') -Value $uninstall -Encoding UTF8
+$cmdInstall = "@echo off`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0install.ps1`"`r`nset iskResult=%errorlevel%`r`npause`r`nexit /b %iskResult%`r`n"
+$cmdRemove = $cmdInstall.Replace('install.ps1', 'uninstall.ps1')
 [IO.File]::WriteAllText((Join-Path $out 'Install.cmd'), $cmdInstall)
 [IO.File]::WriteAllText((Join-Path $out 'Uninstall.cmd'), $cmdRemove)
 $readme = "InventaSketch $Version - PowerPoint add-in (Windows)`r`n`r`nInstall: close PowerPoint, double-click Install.cmd (no administrator rights needed).`r`nUninstall: Uninstall.cmd.`r`nLog: %LOCALAPPDATA%\InventaSketch\addin.log`r`nSource and documentation: https://github.com/maxwxyz/InventaSketch`r`n`r`nDeutsch: PowerPoint schliessen, Install.cmd doppelklicken (keine Administratorrechte noetig).`r`nEntfernen: Uninstall.cmd doppelklicken.`r`n"

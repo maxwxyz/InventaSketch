@@ -19,6 +19,7 @@ namespace InventaSketch.AddIn.OnSlide
         public const string Tag = "ISK_FMT";
         /// <summary>Part key of a leaf shape (the primitive tag, e.g. "series.0"), set by <see cref="ComRenderer"/>.</summary>
         public const string PartTag = "ISK_PART";
+        public const string ObjectTag = "ISK_OBJECT";
 
         /// <summary>Native formatting of one shape as rendered or as found now.</summary>
         internal sealed record Look(string? Line, double? Weight, string? Fill, string? TextColor, double? TextSize, string? Font, bool? Bold, bool? Italic, bool? Underline)
@@ -43,10 +44,10 @@ namespace InventaSketch.AddIn.OnSlide
         /// <summary>Remembers the rendered formatting on every leaf shape of a freshly drawn unit.</summary>
         public static void Snapshot(PowerPoint.Shape unit)
         {
-            foreach (var leaf in Leaves(unit))
+            foreach (var (leaf, _) in Leaves(unit, null, false))
             {
                 try { leaf.Tags.Add(Tag, Read(leaf).Encode()); }
-                catch (Exception ex) { Log.Error("Format snapshot", ex); return; }
+                catch (Exception ex) { Log.Error("Format snapshot", ex); }
             }
         }
 
@@ -57,15 +58,15 @@ namespace InventaSketch.AddIn.OnSlide
         /// </summary>
         public static SketchDocument Fold(PowerPoint.Shape unit, SketchDocument doc)
         {
-            var leaves = new List<(string? Part, Look Before, Look Now)>();
+            var leaves = new List<(string? Owner, string? Part, Look Before, Look Now)>();
             try
             {
-                foreach (var leaf in Leaves(unit))
+                foreach (var (leaf, owner) in Leaves(unit, null, true))
                 {
                     var before = Look.Decode(leaf.Tags[Tag]);
                     if (before is null) continue;
                     var part = leaf.Tags[PartTag];
-                    leaves.Add((string.IsNullOrEmpty(part) ? null : part, before, Read(leaf)));
+                    leaves.Add((owner, string.IsNullOrEmpty(part) ? null : part, before, Read(leaf)));
                 }
             }
             catch (System.Runtime.InteropServices.COMException ex)
@@ -75,19 +76,27 @@ namespace InventaSketch.AddIn.OnSlide
                 Log.Info("Format fold skipped (group items not reachable yet): 0x" + ex.ErrorCode.ToString("X8"));
                 return doc;
             }
-            return FoldLooks(doc, leaves);
+            return FoldOwners(doc, leaves);
+        }
+
+        internal static SketchDocument FoldOwners(SketchDocument doc, IReadOnlyList<(string? Owner, string? Part, Look Before, Look Now)> leaves)
+        {
+            foreach (var group in leaves.GroupBy(l => l.Owner is string id && doc.Objects.ContainsKey(id) ? id : null).OrderBy(g => g.Key is null ? 0 : 1))
+                doc = FoldLooks(doc, group.Select(l => (l.Part, l.Before, l.Now)).ToArray(), group.Key);
+            return doc;
         }
 
         /// <summary>Folds the before/now looks of the leaves (with their part keys) into the model (see <see cref="Fold"/>).</summary>
-        internal static SketchDocument FoldLooks(SketchDocument doc, IReadOnlyList<(string? Part, Look Before, Look Now)> leaves)
+        internal static SketchDocument FoldLooks(SketchDocument doc, IReadOnlyList<(string? Part, Look Before, Look Now)> leaves, string? owner = null)
         {
             var changed = leaves.Where(l => Decide(new[] { (l.Before, l.Now) }) is not null).ToList();
             if (changed.Count == 0) return doc;
             var parts = changed.Select(l => l.Part).Distinct().ToList();
             var allParts = leaves.Select(l => l.Part).Distinct().Count();
-            if (doc.Objects.Count == 1 && parts.All(p => p is not null) && parts.Count < allParts)
+            if ((owner is not null || doc.Objects.Count == 1) && parts.All(p => p is not null) &&
+                (parts.Count < allParts || parts.Select(part => Decide(leaves.Where(l => l.Part == part).Select(l => (l.Before, l.Now)).ToList())).Distinct().Count() > 1))
             {
-                var id = doc.Objects.Keys.First();
+                var id = owner ?? doc.Objects.Keys.First();
                 foreach (var part in parts)
                 {
                     var delta = Decide(leaves.Where(l => l.Part == part).Select(l => (l.Before, l.Now)).ToList());
@@ -97,7 +106,7 @@ namespace InventaSketch.AddIn.OnSlide
                 return doc;
             }
             var all = Decide(leaves.Select(l => (l.Before, l.Now)).ToList());
-            return all is null ? doc : Edits.Update(doc, doc.Objects.Keys.ToList(), o => o with { Style = Apply(o.Style, all) });
+            return all is null ? doc : Edits.Update(doc, owner is null ? doc.Objects.Keys.ToArray() : new[] { owner }, o => o with { Style = Apply(o.Style, all) });
         }
 
         /// <summary>
@@ -152,13 +161,20 @@ namespace InventaSketch.AddIn.OnSlide
             return merged;
         }
 
-        private static IEnumerable<PowerPoint.Shape> Leaves(PowerPoint.Shape s)
+        private static IEnumerable<(PowerPoint.Shape Shape, string? Owner)> Leaves(PowerPoint.Shape s, string? owner, bool reading)
         {
-            if (s.Type == Office.MsoShapeType.msoGroup)
+            var tagged = s.Tags[ObjectTag];
+            if (!string.IsNullOrEmpty(tagged)) owner = tagged;
+            // Older drawings may have a snapshot on an intermediate group instead of its leaves.
+            var group = s.Type == Office.MsoShapeType.msoGroup;
+            var oldGroupSnapshot = group && !string.IsNullOrEmpty(s.Tags[Tag]);
+            if (group && !(reading && oldGroupSnapshot))
             {
-                foreach (PowerPoint.Shape c in s.GroupItems) yield return c;
+                if (!reading && oldGroupSnapshot) s.Tags.Delete(Tag);
+                foreach (PowerPoint.Shape c in s.GroupItems)
+                    foreach (var leaf in Leaves(c, owner, reading)) yield return leaf;
             }
-            else yield return s;
+            else yield return (s, owner);
         }
 
         private static string Hex(int rgb) => "#" + (rgb & 255).ToString("X2") + ((rgb >> 8) & 255).ToString("X2") + ((rgb >> 16) & 255).ToString("X2");

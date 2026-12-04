@@ -8,18 +8,21 @@ describe("ComSync present", () => {
     const removed: string[][] = [];
     const adopted: string[] = [];
     let listener: (e: { data: unknown }) => void = () => {};
-    const bridge: ComSyncBridge = { postMessage: () => {}, addEventListener: (_t, l) => { listener = l; } };
+    const sent: { type: string; id: number; context?: string }[] = [];
+    const bridge: ComSyncBridge = { postMessage: (message) => sent.push(message as typeof sent[number]), addEventListener: (_t, l) => { listener = l; } };
     const state = () => ({ objects: objects.map((id) => ({ id })), selection: [] as string[] });
     const session = {
       state: () => state(),
       importCompact: (payload: string) => ({ ...state(), selection: payload.split(",") }),
+      drawPlan: () => ({ units: [{ id: "draftUnit", objectIds: ["draft"], payload: "draft", notes: [] }] }),
+      hostThresholds: () => state(),
       remove: (ids: string[]) => { removed.push(ids); objects = objects.filter((o) => !ids.includes(o)); return state(); },
     };
     const hidden: string[][] = [];
     const host = { session: () => session, adopt: (_s: unknown, reason: string) => adopted.push(reason), report: (e: unknown) => { throw e; }, hideModules: (ids: string[]) => hidden.push(ids) } as unknown as ComSyncHost;
-    new ComSync(host, bridge);
+    const sync = new ComSync(host, bridge);
     const send = (data: unknown) => listener({ data });
-    return { send, removed, adopted, hidden };
+    return { send, sent, sync, removed, adopted, hidden };
   }
 
   it("removes objects of units that disappeared from the slide", () => {
@@ -42,6 +45,45 @@ describe("ComSync present", () => {
     const t = setup();
     t.send({ type: "hiddenModules", ids: ["automotive"] });
     expect(t.hidden).toEqual([["automotive"]]);
+  });
+
+  it("releases slide-owned objects on a slide switch, even when a copy has the same unit ID", () => {
+    const t = setup();
+    t.send({ type: "selection", context: "first", unitId: "A", payload: "a1,a2" });
+    t.send({ type: "present", context: "second", unitIds: ["A"] });
+    expect(t.removed).toEqual([["a1", "a2"]]);
+    expect(t.sync.units.size).toBe(0);
+    t.send({ type: "selection", context: "second", unitId: "A", payload: "b1" });
+    expect(t.sync.units.get("A")).toEqual(["b1"]);
+  });
+
+  it("keeps old acknowledgements from suppressing or modifying a new slide's selection", async () => {
+    const t = setup();
+    t.send({ type: "present", context: "first", unitIds: [] });
+    const inserted = t.sync.insert();
+    const request = t.sent.at(-1)!;
+    expect(request).toMatchObject({ type: "units", context: "first" });
+    t.send({ type: "selection", context: "second", unitId: "A", payload: "b1" });
+    expect(t.sync.writingNow).toBe(false);
+    t.send({ type: "ack", id: request.id, ok: true });
+    await inserted;
+    expect([...t.sync.units]).toEqual([["A", ["b1"]]]);
+  });
+
+  it("tracks units only after success and binds placement and limits to the displayed slide", async () => {
+    const t = setup();
+    t.send({ type: "present", context: "first", unitIds: [] });
+    const inserted = t.sync.insert();
+    t.send({ type: "ack", id: t.sent.at(-1)!.id, ok: false, error: "changed slide" });
+    await expect(inserted).rejects.toThrow("changed slide");
+    expect(t.sync.units.size).toBe(0);
+    t.sync.place("gear");
+    expect(t.sent.at(-1)).toMatchObject({ type: "place", context: "first", itemId: "gear" });
+    t.send({ type: "ack", id: t.sent.at(-1)!.id, ok: true });
+    const saved = t.sync.scheduleThresholds({});
+    expect(t.sent.at(-1)).toMatchObject({ type: "checkThresholds", context: "first" });
+    t.send({ type: "ack", id: t.sent.at(-1)!.id, ok: true });
+    await saved;
   });
 });
 
