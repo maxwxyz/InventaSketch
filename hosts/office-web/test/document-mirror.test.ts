@@ -61,13 +61,14 @@ function fakeOffice(initial: Record<string, string> = {}) {
   const presentation = { tags, properties: { customProperties: properties },
     getSelectedShapes: () => ({ items: selected, load() {} }), getSelectedSlides: () => ({ items: [slide], load() {}, getItemAt: () => slide }),
     slides: { items: [slide, other], load() {}, getItemAt: () => slide, getItem: (id: string) => id === slide.id ? slide : other } };
-  vi.stubGlobal("PowerPoint", { run: async (fn: (context: unknown) => unknown) => fn({ presentation, sync: async () => {} }) });
+  const sync = vi.fn(async () => {});
+  vi.stubGlobal("PowerPoint", { run: async (fn: (context: unknown) => unknown) => fn({ presentation, sync }) });
   vi.stubGlobal("Office", { CoercionType: { XmlSvg: "XmlSvg" }, AsyncResultStatus: { Succeeded: "ok" },
     context: { displayLanguage: "en", document: { setSelectedDataAsync(_data: string, _options: unknown, callback: (r: unknown) => void) {
       selected = [insert("Picture")];
       callback({ status: "ok" });
     } } } });
-  return { properties, tags, shapes, insert, otherShapes, shape, select: (s: ReturnType<typeof shape>[]) => { selected = s; } };
+  return { properties, tags, shapes, insert, otherShapes, shape, sync, select: (s: ReturnType<typeof shape>[]) => { selected = s; } };
 }
 
 function setupFile(slices: (number[] | null)[], size = slices.reduce((sum, s) => sum + (s?.length ?? 0), 0)) {
@@ -161,6 +162,26 @@ describe("document-property interchange", () => {
     f.properties.add("ISK_MODEL_unit", "damaged mirror");
     expect((await readSelectedUnits(host))[0].payload).toBe("valid presentation");
     expect(codec.RecoverDocumentModel).not.toHaveBeenCalled();
+  });
+
+  it("reads a drawing once when many of its primitives are on the slide or selected before its root", async () => {
+    const f = fakeOffice();
+    const root = Object.assign(f.insert("ISK:basic.rect:unit", { ISK_MODEL: "root" }), { level: 0 });
+    const members = Array.from({ length: 200 }, (_, i) =>
+      Object.assign(f.insert(root.name + "#" + (i + 1)), { level: 1, parentGroup: root }));
+    for (let i = 0; i < 200; i++) f.insert("Rectangle " + i);
+    const validate = vi.fn((payload: string) => payload === "root");
+    const host = { ...caps, customProperties: false, modelCodec: { IsDocumentModel: validate, RecoverDocumentModel: vi.fn() } };
+    expect((await readSlideUnits(host))[0].units).toHaveLength(1);
+    expect(validate).toHaveBeenCalledTimes(1);
+    f.select([...members, root]);
+    for (const groups of [false, true]) {
+      f.sync.mockClear();
+      validate.mockClear();
+      expect((await readSelectedUnits({ ...host, groups })).map(s => s.shapeId)).toEqual([root.id]);
+      expect(validate).toHaveBeenCalledTimes(1);
+      expect(f.sync.mock.calls.length).toBeLessThanOrEqual(4);
+    }
   });
 
   it("reads and releases one snapshot for two clipped properties, checking both against their own live parts", async () => {

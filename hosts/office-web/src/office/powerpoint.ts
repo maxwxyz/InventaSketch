@@ -210,18 +210,19 @@ async function selectedOwners(context: PowerPoint.RequestContext, caps: HostCapa
   const sel = context.presentation.getSelectedShapes();
   sel.load(fields.map(f => "items/" + f).join(","));
   await context.sync();
-  const owners: PowerPoint.Shape[] = [];
-  for (const shape of sel.items) {
-    let candidate = shape, owner = shape;
-    while (caps.groups && candidate.level > 0 && (!parseName(candidate.name) || /#\d+$/.test(candidate.name))) {
-      candidate = candidate.parentGroup;
-      candidate.load(fields.join(","));
-      await context.sync();
-      if (parseName(candidate.name) && !/#\d+$/.test(candidate.name)) owner = candidate;
+  const rows = sel.items.map(shape => ({ candidate: shape, owner: shape }));
+  while (caps.groups) {
+    const children = rows.filter(({ candidate }) => candidate.level > 0 && (!parseName(candidate.name) || /#\d+$/.test(candidate.name)));
+    if (!children.length) break;
+    for (const row of children) {
+      row.candidate = row.candidate.parentGroup;
+      row.candidate.load(fields.join(","));
     }
-    owners.push(owner);
+    await context.sync();
+    for (const row of children)
+      if (parseName(row.candidate.name) && !/#\d+$/.test(row.candidate.name)) row.owner = row.candidate;
   }
-  return owners;
+  return rows.map(row => row.owner);
 }
 
 /** Independent copies keep their engine object IDs; the shape name carries a persistent key for their document mirror. */
@@ -529,12 +530,30 @@ export async function readSelectedUnits(caps: HostCapabilities): Promise<UnitOnS
     const checkThresholds = mirror?.thresholds() ?? parseThresholds(presentationTags.get(LIMITS_KEY));
     const out: UnitOnSlide[] = [];
     const models = new UnitModelReader(caps.modelCodec);
-    const seenShapes = new Set<string>();
+    // Selection order matters. A selected loose primitive represents its selected drawing, even if the root follows it.
+    const byName = new Map(selected.map(s => [s.name, s]));
+    const shapes = new Map<string, PowerPoint.Shape>(), members = new Set<string>();
+    for (let shape of selected) {
+      const base = shape.name?.replace(/#\d+$/, "");
+      if (base && base !== shape.name && parseName(base)) {
+        if (members.has(base)) continue;
+        members.add(base);
+        shape = byName.get(base) ?? shape;
+      }
+      shapes.set(shape.id, shape);
+    }
+    const tagLists = new Map<string, PowerPoint.TagCollection>();
+    if (caps.tags && shapes.size) {
+      for (const shape of shapes.values()) {
+        const tags = shape.tags;
+        tags.load("items/key,items/value");
+        tagLists.set(shape.id, tags);
+      }
+      await context.sync();
+    }
     const firstByKey = new Map<string, { index: number; member: boolean }>();
-    for (const shape of selected) {
-      if (seenShapes.has(shape.id)) continue;
-      seenShapes.add(shape.id);
-      const tags = caps.tags ? await readTags(context, shape.tags) : new Map<string, string>();
+    for (const shape of shapes.values()) {
+      const tags = new Map(tagLists.get(shape.id)?.items.map(t => [t.key.toUpperCase(), t.value]));
       const parsed = parseName(shape.name);
       const unitId = parsed?.unitId ?? tags.get(TAG_ID);
       if (!unitId) continue;
