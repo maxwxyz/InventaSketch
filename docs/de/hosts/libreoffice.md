@@ -657,9 +657,14 @@ Linux/macOS läuft er mit einem Python, das `uno` importieren kann.
 - Ein natives Skalieren zusammen mit einer Drehung wird nicht erkannt (nur die Drehung und das Verschieben der Mitte
   werden übernommen). Eine in LibreOffice eingefügte Kopie behält die ID ihres Originals (noch kein Abgleich von
   Duplikaten).
-- Der Austausch mit dem PowerPoint-COM-Add-in läuft über den Spiegel im Dokument (das COM-Add-in schreibt
-  `ISK_MODEL_<id>` und `ISK_BOUNDS_<id>` vor dem Speichern und übernimmt LibreOffice-Einheiten nach dem Öffnen).
-  Am 2026-11-20 in beide Richtungen verifiziert (`integration_test.py --from-powerpoint`). Einheiten des Office-Web-Add-ins
-  halten ihr Modell in Präsentations-Tags, die LibreOffice verwirft; sie sind hier noch nicht bearbeitbar.
-- Nur unter Windows verifiziert; Pakete für Linux und macOS (eigenständig, `--rid linux-x64`, `osx-arm64` …) baut
-  dasselbe Skript, sie sind aber nicht getestet (macOS-Pakete müssen auf macOS gebaut werden, ADR-0005).
+- PowerPoint-COM und LibreOffice tauschen Modelle und Abmessungen über benutzerdefinierte Dokumenteigenschaften aus.
+  In der Windows-Abnahme änderte Impress einen kopierten Widerstand von 3 A auf 4 A. PowerPoint-COM las diesen Wert
+  und änderte ihn auf 5 A. Das Original behielt durchgehend seine 2 A. Auch der Office.js-Aufgabenbereich las beide
+  Widerstände aus der von Impress gespeicherten Datei. Auf Hosts mit PowerPointApi 1.7 schreibt er dieselben
+  Dokumenteigenschaften. Bei älteren Web-Zeichnungen, die ausschließlich PowerPoint-Tags enthalten, braucht
+  LibreOffice diese Eigenschaften für die Bearbeitung. [Host-Fähigkeitsmatrix](capability-matrix.md)
+- Am 04.12.2026 bestand die installierte Erweiterung in Impress, Draw und Calc jeweils 145 Headless-Prüfungen
+  unter Ubuntu 24.04 (LibreOffice 24.2.7.2, x64) und macOS 15 (LibreOffice 26.2.7.2, Apple Silicon).
+  Unter Windows bestand LibreOffice 26.8.3.1 dieselben Prüfungen und acht zusätzliche Prüfungen mit der
+  PowerPoint-Austauschdatei (insgesamt 153). Jedes Paket wurde auf der jeweiligen Plattform gebaut.
+  [Abnahmeberichte für Linux und macOS](https://github.com/maxwxyz/InventaSketch/actions/runs/47373030633)

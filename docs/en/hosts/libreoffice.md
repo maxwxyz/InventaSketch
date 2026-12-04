@@ -592,9 +592,13 @@ headless and never touches the user's profile or files; Linux/macOS run it with 
   overflow the box (no word wrap).
 - A native resize combined with a rotation is not detected (only the rotation and the move of the centre are taken
   over). A copy pasted inside LibreOffice keeps the unit id of its original (no reconciliation of duplicates yet).
-- Exchange with the PowerPoint COM add-in goes through the document mirror (the COM add-in writes `ISK_MODEL_<id>` and
-  `ISK_BOUNDS_<id>` before saving and adopts LibreOffice units after opening). Verified 2026-11-20 in both directions
-  (`integration_test.py --from-powerpoint`). Units of the Office web add-in keep their model in presentation tags, which
-  LibreOffice drops, so they are not editable here yet.
-- Verified on Windows only; Linux and macOS packages (self-contained, `--rid linux-x64`, `osx-arm64` …) are built by the
-  same script but not tested (macOS packages must be built on macOS, ADR-0005).
+- PowerPoint COM and LibreOffice exchange models and bounds through custom document properties. In the Windows
+  acceptance run, Impress changed a copied resistor from 3 A to 4 A. PowerPoint COM read that value and changed it to
+  5 A. The original kept its 2 A value throughout. The Office.js task pane also read both resistors from the file
+  saved by Impress. On hosts supporting PowerPointApi 1.7 it writes the same custom properties. Older web drawings
+  stored exclusively in PowerPoint tags need those properties before LibreOffice can edit them.
+  [Host capability matrix](capability-matrix.md)
+- On 2026-12-04 the installed extension passed 145 headless checks in Impress, Draw and Calc on both Ubuntu 24.04
+  (LibreOffice 24.2.7.2, x64) and macOS 15 (LibreOffice 26.2.7.2, Apple silicon). The Windows run on LibreOffice
+  26.8.3.1 passed the same checks and eight additional checks with the Windows PowerPoint exchange file (153 total).
+  Each runner built the package for its platform. [Linux and macOS acceptance reports](https://github.com/maxwxyz/InventaSketch/actions/runs/47373030633)

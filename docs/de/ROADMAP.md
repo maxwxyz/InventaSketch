@@ -20,7 +20,7 @@ Der Windows-Desktop-Lauf vom 04.12.2026 bestand alle 22 Prüfungen. Die Getriebe
 - `release-roundtrip` kopiert einen bearbeitbaren Widerstand auf eine andere Folie und öffnet die `.pptx` zweimal erneut. Der erweiterte Lauf bestand alle zwölf Prüfungen, einschließlich der gespeicherten Modellschlüssel, Segmentlängen und unabhängigen Werte 2 A und 3 A.
 - **Bearbeitbare Kopien auf unterschiedlichen Folien.** Kopien behalten ihre Engine-Verweise und erhalten eigene Schlüssel in den Dokumenteigenschaften. PowerPoint unter Windows speicherte einen Widerstand mit 2 A und seine Kopie mit 3 A. Impress las beide Werte, änderte die Kopie auf 4 A und öffnete die gespeicherte PPTX erneut. Das Original blieb bei 2 A. Dabei ließ sich in PowerPoint für Windows eine Office.js-Grenze von 255 Zeichen je Texteigenschaft nachweisen. COM und LibreOffice speichern Modelle jetzt in Abschnitten von höchstens 255 Zeichen. Impress wandelt beim Speichern auch die Eigenschaften unveränderter älterer Modelle um.
 - Unter Windows zeigte PowerPoint mit aktiviertem COM-Add-in einen nativen InventaSketch-Reiter. Bei deaktivierter COM-Registrierung erschien ein Web-Reiter. Das Web-Add-in fügte ein Zahnrad aus seinem Katalog mit 1.790 Einträgen ein. Nach dem Duplizieren der Folie und dem Speichern enthielten beide Folien jeweils 256 benannte native Teile. Der Office.js-Aufgabenbereich las auch die beiden aus Impress zurückgegebenen Widerstände mit 2 A und 4 A. Für PowerPoint im Browser und auf dem Mac stehen eigene Abnahmen aus. [Host-Fähigkeitsmatrix](hosts/capability-matrix.md)
-- Der Windows-Lauf von LibreOffice mit der PowerPoint-Testdatei bestand 152 Integrationsprüfungen in Impress, Draw und Calc. Dazu gehörten das unveränderte ältere Original, die unabhängig bearbeitete Kopie und das erneute Öffnen der gespeicherten Dateien.
+- Die installierte LibreOffice-Erweiterung bestand in Impress, Draw und Calc jeweils 145 Headless-Prüfungen unter Ubuntu 24.04 (LibreOffice 24.2.7.2) und macOS 15 auf Apple Silicon (26.2.7.2). Unter Windows (26.8.3.1) bestanden 153 Prüfungen, darunter acht mit der PowerPoint-Austauschdatei. Diese erfassten das unveränderte ältere Original, die unabhängig bearbeitete Kopie und das erneute Öffnen der gespeicherten Dateien. [Berichte für Linux und macOS](https://github.com/maxwxyz/InventaSketch/actions/runs/47373030633)
 - Zurück in PowerPoint für Windows las das COM-Add-in unmittelbar nach der Folienauswahl 2 A und 4 A aus der Rückdatei. Es änderte den zweiten Widerstand auf 5 A und öffnete die gespeicherte Kopie mit 2 A und 5 A erneut. Der Test kontrollierte beide Modelle zusätzlich direkt in der Datei. Reproduzierbar mit `tests/powerpoint-com/Invoke-IskReturnedCopy.ps1` und der von Impress zurückgegebenen PPTX.
 
 ## Phase 0 – Grundlagen (in Arbeit)
@@ -64,8 +64,10 @@ Piktogramme in beiden Designs gerendert und geprüft (21.11.2026). Der COM-Vorra
 Python-UNO-`.oxt` + .NET-Engine-Prozess; Impress/Draw/Calc; native Formen und Schraffuren; Seitenleisten-Panel;
 Interaktion auf der Zeichenfläche; Pakete für Windows/Linux/macOS. Status: **in Arbeit** (Phase 1: Einfügen nativer
 Formen aus dem Engine-Prozess; aus dem LibreOffice-Host von Slidemax übernommen). Modellaustausch mit dem
-PowerPoint-COM-Add-in über den Dokumentspiegel `ISK_MODEL_<id>`/`ISK_BOUNDS_<id>` am 2026-11-20 in beide Richtungen
-verifiziert (.pptx); Einheiten des Web-Add-ins (Präsentations-Tags) werden noch nicht ausgetauscht.
+PowerPoint-COM-Add-in über den Dokumentspiegel `ISK_MODEL_<id>`/`ISK_BOUNDS_<id>` am 20.11.2026 in beide Richtungen
+verifiziert (.pptx). Am 04.12.2026 las der Office.js-Aufgabenbereich unter Windows über diesen Spiegel unabhängige
+Kopien aus einer Impress-PPTX. Für ältere Zeichnungen, die nur PowerPoint-Präsentations-Tags enthalten, braucht
+LibreOffice die Dokumenteigenschaften.
 
 ## Phase 4 – Kinematik und erweiterte Mechanik
 
@@ -847,8 +849,9 @@ Schein, Einfügestellen). Noch offen:
 - **Farbe nach Medium und Bezeichnungen:** in COM, Web und LibreOffice (26.11.2026); Fortsetzungsmarken auf anderen
   Folien aktualisieren sich, wenn ihre Einheit neu gezeichnet wird; LibreOffice Draw ist für Fortsetzungen noch nicht
   ausgeführt.
-- **Web:** alles nur mit Unit-Tests geprüft – in der Entwicklerseite und in PowerPoint (Web) prüfen; neue Objekte aus
-  Teilen oder Abzweig kommen nur über „Einfügen“ auf die Folie.
+- **Web:** Teilen und Abzweigen auf der Entwicklerseite und in PowerPoint im Browser prüfen. Neue Objekte kommen
+  über „Einfügen“ auf die Folie. Die Windows-Prüfungen zu Office.js-Katalog, nativem Einfügen und Dateiaustausch
+  stehen in der [Release-Abnahme](#release-abnahme-für-01).
 - **Grenzen in LibreOffice (dokumentiert):** keine Ziehgriffe oder Griffe auf der Zeichenfläche (Erweiterungen bekommen
   keine Mausbewegungen), keine Options-Piktogramme in Klapplisten, leere Kontextplätze werden ausgeblendet statt
   ausgegraut.
@@ -910,8 +913,9 @@ Schein, Einfügestellen). Noch offen:
     Elektro-Symbole sind Eingabeaktionen.
   - In PowerPoint am 20.11.2026 geprüft: gezeichnete Spitzen, Unterstreichung, Eingabedialog, abhängiges Neuzeichnen von
     Wänden mit einem Rückgängig-Schritt.
-- Web-Installer (aus Slidemax übernommen, am 20.11.2026 ins Englische übersetzt, Meldungen deutsch/englisch): echte
-  Installation und Laden des Add-ins in PowerPoint (Windows ohne COM-Add-in, Mac, Web) stehen aus.
+- Web-Installer (aus Slidemax übernommen, seit 20.11.2026 zweisprachig): PowerPoint unter Windows hat das
+  paketierte Add-in bei deaktiviertem COM-Add-in geladen. Offen sind der Installationsablauf aus Anwendersicht
+  sowie PowerPoint für Mac und PowerPoint im Browser.
 - UX-Rückmeldungen des Maintainers (20.11.2026), erst COM, dann Web:
   - Erledigt am 20.11.2026 (COM, wo in der Host-Doku vermerkt in PowerPoint geprüft): Schwarz-Weiß als umkehrbare Dokumenteinstellung (Füllungen, Text, Markierungen); Menüband-Reihenfolge
     (Beschriftung = Beschriftung + Abbildungen + Grundformen direkt nach Werkzeuge, kleiner Info-Button); transparente
@@ -949,5 +953,7 @@ Schein, Einfügestellen). Noch offen:
   bis zu drei passende Teile direkt in der Leiste, innere Ecken docken nicht an, Antriebe nehmen ihre Welle mit, Riemen
   und Ketten folgen ihren Scheiben, Piktogramme für Formen, Füllungen, Leitungsführung, Wandarten und Fluid-Leitungsarten.
   Weitere Exporte für COM stehen aus.
-- Prüfen, welcher Office.js-Metadatenspeicher Kopieren/Einfügen und erneutes Öffnen unter Windows/Mac/Web übersteht (ADR-0006).
+- Für jeden Office.js-Metadatenspeicher das Kopieren und Einfügen einzelner Formen mit erneutem Öffnen unter
+  Windows, auf dem Mac und im Browser prüfen (ADR-0006). Unter Windows sind duplizierte Folien, segmentierte
+  Dokumenteigenschaften und die Wiederherstellung aus einer älteren PPTX geprüft.
 - Den (Vektor-)PDF-Writer für den Export auf Engine-Seite festlegen.

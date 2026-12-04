@@ -18,7 +18,7 @@ The Windows desktop run on 2026-12-04 passed all 22 checks. The gearbox took 11.
 - `release-roundtrip` copies an editable resistor to another slide and reopens its `.pptx` twice. The expanded run passed all 12 checks, including the saved mirror keys, segment lengths and independent 2 A and 3 A values.
 - **Editable copies on separate slides.** Copies keep their engine references and receive distinct document-property keys. Windows PowerPoint saved a 2 A resistor and its 3 A copy. Impress read both values, changed the copy to 4 A and reopened the saved PPTX with the original still at 2 A. This exchange also reproduced a Windows PowerPoint Office.js limit of 255 characters per string property. COM and LibreOffice now write the model in segments of at most 255 characters. Saving through Impress also converts untouched legacy model properties.
 - In Windows PowerPoint, enabling COM showed one native InventaSketch tab. Disabling COM showed one web tab. The Office.js build inserted a gear from its 1,790-entry catalog. Duplicating the slide and saving preserved 256 named native parts per slide. The Office.js task pane also read the two resistors returned by Impress at 2 A and 4 A. PowerPoint in a browser and PowerPoint for Mac still require separate acceptance. [Host capability matrix](docs/en/hosts/capability-matrix.md)
-- The Windows LibreOffice run with the PowerPoint fixture passed 152 integration checks across Impress, Draw and Calc. This includes the untouched legacy original, the independently edited copy and reopening the saved files.
+- The installed LibreOffice extension passed 145 headless checks across Impress, Draw and Calc on Ubuntu 24.04 (LibreOffice 24.2.7.2) and macOS 15 on Apple silicon (26.2.7.2). Windows (26.8.3.1) passed 153, including eight checks with the PowerPoint fixture. The exchange checks covered the untouched legacy original, the independently edited copy and reopening the saved files. [Linux and macOS reports](https://github.com/maxwxyz/InventaSketch/actions/runs/47373030633)
 - Back in Windows PowerPoint, the COM add-in read 2 A and 4 A immediately after selecting each slide in the returned file. It changed the second resistor to 5 A and reopened the saved copy with 2 A and 5 A. The test also checked both saved models directly. Reproduce this with `tests/powerpoint-com/Invoke-IskReturnedCopy.ps1` and the PPTX returned by Impress.
 
 ## Phase 0 – Foundation (in progress)
@@ -59,8 +59,9 @@ rendered and checked in both themes (2026-11-21). COM precedence over the web ad
 Python-UNO `.oxt` + .NET engine process; Impress/Draw/Calc; native shapes and hatches; sidebar panel; on-canvas
 interaction; Windows/Linux/macOS packages. Status: **in progress** (phase 1: insertion of native shapes from the
 engine process; ported from Slidemax's LibreOffice host). Model exchange with the PowerPoint COM add-in via the
-document mirror `ISK_MODEL_<id>`/`ISK_BOUNDS_<id>` verified in both directions 2026-11-20 (.pptx); units of the web
-add-in (presentation tags) are not exchanged yet.
+document mirror `ISK_MODEL_<id>`/`ISK_BOUNDS_<id>` verified in both directions on 2026-11-20 (.pptx).
+On 2026-12-04 the Windows Office.js task pane read independent copies from an Impress PPTX through this mirror.
+LibreOffice requires the document properties for drawings originally stored only in PowerPoint presentation tags.
 
 ## Phase 4 – Kinematics and expanded mechanics
 
@@ -758,8 +759,9 @@ context places, values panel, calculator, code import, select connected, glow, i
 - **Calc 5:** COM and web implement live operating-point previews. Changes to a connected neighbour now invalidate affected linked charts. The process pump and building circulator compare speeds on the same system curve using the [pump affinity laws](docs/en/modules/charts.md). Remaining work includes measured efficiency maps and PV curves at other irradiance and temperature.
 - **Colour by medium and designations:** in COM, web and LibreOffice (2026-11-26); continuation markers on other slides
   update when their unit is redrawn; LibreOffice Draw is not run for continuations yet.
-- **Web:** everything is unit-tested only – check it in the dev page and in PowerPoint (web); new objects from a split
-  or branch reach the slide only through "Insert".
+- **Web:** check splitting and branching in the dev page and in PowerPoint in a browser. New objects reach the slide
+  through “Insert”. For the Windows Office.js catalog, native insertion and file exchange runs, see
+  [release acceptance](#release-acceptance-for-01).
 - **LibreOffice limits (documented):** no drag grips or on-canvas handles (extensions get no mouse moves), no option
   pictograms in dropdowns, empty context places are hidden instead of greyed.
 - **Engine follow-ups:** module types keep their own `view.*` actions (hidden by `Registry.Actions`); Kloss/pump/PV
@@ -802,7 +804,8 @@ context places, values panel, calculator, code import, select connected, glow, i
 - Web: webspace package (`scripts/package-webspace.ps1` → `dist/InventaSketch-Webspace` + ZIP): done 2026-11-20 —
   setup page generating the manifest for its own HTTPS address, `.htaccess`/`web.config`/robots, downloads of the
   other editions that exist. Open: test on a real Apache/IIS webspace and load the add-in from there.
-- Web installer (ported from Slidemax, translated to English with German/English messages 2026-11-20): run a real install and load the add-in in PowerPoint (Windows without COM add-in, Mac, web).
+- Web installer (ported from Slidemax, bilingual since 2026-11-20): Windows PowerPoint loaded the packaged add-in
+  with COM disabled. The end-user installer journey, PowerPoint for Mac and PowerPoint in a browser still need testing.
 - Core/engine requests from the module work: done 2026-11-20 (rails, mount and port priority, concentric fit,
   pin-id attachments; hollow and crow's-foot heads, underline; input and document actions, change sets with dependents,
   plan scale, view sizes; shared AttachPoint/ReversePoints; ADR-0009). Follow-ups:
@@ -845,5 +848,6 @@ context places, values panel, calculator, code import, select connected, glow, i
 - COM polish 2026-11-21 (maintainer: "bring the COM add-in up to date"): the bar avoids covering other elements, up to
   three fitting parts right in the bar, inner corners do not dock, drives take their shaft along, belts and chains follow
   their pulleys, pictograms for shapes, fills, routing, wall kinds and fluid line types. Further COM exporters remain open.
-- Verify which Office.js metadata store survives copy/paste and reopen on Windows/Mac/web (ADR-0006).
+- Verify shape-level copy/paste and reopen for each Office.js metadata store on Windows, Mac and web (ADR-0006).
+  The Windows acceptance covers duplicated slides, segmented custom properties and recovery from a legacy PPTX.
 - Decide the PDF writer (vector) for engine-side export.
