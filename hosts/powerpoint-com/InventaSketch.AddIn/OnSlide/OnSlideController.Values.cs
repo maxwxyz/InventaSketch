@@ -101,30 +101,51 @@ namespace InventaSketch.AddIn.OnSlide
         {
             if (id != "values" && id != "vlabel" && !id.StartsWith("val:", StringComparison.Ordinal)) return false;
             var slide = CurrentSlide();
-            var unit = SketchUnits.Read(stale.Shape);
+            if (slide is null) return true;
+            var unit = SelectedValueUnit(slide, stale);
             var registry = _registry();
             var o = unit?.Objects.FirstOrDefault(x => ValueModel.HasValues(registry.Type(x.Type)));
-            if (slide is null || unit is null || o is null) return true;
+            if (unit is null || o is null) return true;
+            var target = new CardTarget(slide, unit.Shape.Name, o.Id);
             if (id == "vlabel")
             {
-                EditValues(o.Id, x => ValueLabels.WithShown(x, !ValueLabels.Shows(x)), "values label");
+                EditValues(target, x => ValueLabels.WithShown(x, !ValueLabels.Shows(x)), "values label");
                 return true;
             }
-            OpenValueCard(o.Id, id.StartsWith("val:", StringComparison.Ordinal) ? id.Substring(4) : null);
+            OpenValueCard(target, id.StartsWith("val:", StringComparison.Ordinal) ? id.Substring(4) : null);
             return true;
         }
 
         // ------------------------------------------------------------------ card
 
-        /// <summary>The unit of the current slide that holds <paramref name="objectId"/>.</summary>
-        private static SketchUnit? UnitHolding(PowerPoint.Slide slide, string objectId)
-            => SketchUnits.All(slide).FirstOrDefault(u => u.Doc.Get(objectId) is not null);
+        private sealed record CardTarget(PowerPoint.Slide Slide, string ShapeName, string ObjectId);
+
+        private SketchUnit? SelectedValueUnit(PowerPoint.Slide slide, SketchUnit? fallback)
+        {
+            var selection = _app.ActiveWindow.Selection;
+            var name = selection.Type == PowerPoint.PpSelectionType.ppSelectionShapes && selection.ShapeRange.Count == 1
+                ? selection.ShapeRange[1].Name : fallback?.Shape.Name;
+            return name is null ? null : NamedValueUnit(slide, name);
+        }
+
+        private static SketchUnit? NamedValueUnit(PowerPoint.Slide slide, string shapeName)
+        {
+            try { return SketchUnits.Read(slide.Shapes[shapeName]); }
+            catch (System.Runtime.InteropServices.COMException) { return null; }
+        }
+
+        private SketchUnit? LiveValueUnit(CardTarget target) => Equals(CurrentSlide(), target.Slide)
+            ? NamedValueUnit(target.Slide, target.ShapeName) : null;
 
         /// <summary>The card content of an object as stored now (or with a drag preview).</summary>
-        private ValueCardModel? CardModelFor(string objectId, ValueTable? table = null)
+        private ValueCardModel? CardModelFor(string objectId)
         {
             var slide = CurrentSlide();
-            var unit = _unit?.Doc.Get(objectId) is not null ? _unit : slide is null ? null : UnitHolding(slide, objectId);
+            return slide is null ? null : CardModelFor(SelectedValueUnit(slide, _unit), objectId);
+        }
+
+        private ValueCardModel? CardModelFor(SketchUnit? unit, string objectId, ValueTable? table = null)
+        {
             var o = unit?.Doc.Get(objectId);
             if (unit is null || o is null) return null;
             var registry = _registry();
@@ -142,31 +163,32 @@ namespace InventaSketch.AddIn.OnSlide
         }
 
         /// <summary>Applies <paramref name="change"/> to the object as one undo step (redrawn with its dependents); returns the new card content.</summary>
-        private ValueCardModel? EditValues(string objectId, Func<SketchObject, SketchObject> change, string what)
+        private ValueCardModel? EditValues(CardTarget target, Func<SketchObject, SketchObject> change, string what)
         {
-            var slide = CurrentSlide();
-            if (slide is null || UnitHolding(slide, objectId) is not { } unit || unit.Doc.Get(objectId) is not { } o) return null;
+            var objectId = target.ObjectId;
+            if (LiveValueUnit(target) is not { } unit || unit.Doc.Get(objectId) is not { } o) return null;
             var next = change(o);
             if (!ReferenceEquals(next, o) && !SameParams(o, next))
             {
                 _app.StartNewUndoEntry();
                 var doc = Edits.Update(unit.Doc, new[] { objectId }, _ => next);
-                ReplaceWithDependents(slide, unit, doc);
+                var replacement = ReplaceWithDependents(target.Slide, unit, doc);
                 _badgeDoc = null;
-                if (SketchUnits.Read(unit.Shape) is { } fresh) _unit = fresh;
-                else if (UnitHolding(slide, objectId) is { } again) _unit = again;
+                if (replacement is null || SketchUnits.Read(replacement) is not { } fresh) return null;
+                _unit = unit = fresh;
                 Log.Info("Values: " + what + " on " + o.Type);
             }
-            return CardModelFor(objectId);
+            return CardModelFor(unit, objectId);
         }
 
         private static bool SameParams(SketchObject a, SketchObject b)
             => a.Params.Count == b.Params.Count && a.Params.All(kv => b.Params.TryGetValue(kv.Key, out var v) && Equals(v, kv.Value));
 
         /// <summary>Opens the value card at the element, focused on <paramref name="focusKey"/>.</summary>
-        private void OpenValueCard(string objectId, string? focusKey)
+        private void OpenValueCard(CardTarget target, string? focusKey)
         {
-            var model = CardModelFor(objectId);
+            var objectId = target.ObjectId;
+            var model = CardModelFor(LiveValueUnit(target), objectId);
             if (model is null) return;
             var lang = _lang();
             var registry = _registry();
@@ -178,7 +200,7 @@ namespace InventaSketch.AddIn.OnSlide
                 {
                     try
                     {
-                        return (EditValues(objectId, o => ValueEdits.Set(registry, o, key, text, lang), "set " + key), null);
+                        return (EditValues(target, o => ValueEdits.Set(registry, o, key, text, lang), "set " + key), null);
                     }
                     catch (FormatException ex)
                     {
@@ -189,44 +211,42 @@ namespace InventaSketch.AddIn.OnSlide
                         return (null, ex.Message);
                     }
                 },
-                Clear = key => EditValues(objectId, o => ValueEdits.Clear(registry, o, key), "clear " + key),
-                ShowLabel = on => EditValues(objectId, o => ValueLabels.WithShown(o, on), on ? "label on" : "label off"),
+                Clear = key => EditValues(target, o => ValueEdits.Clear(registry, o, key), "clear " + key),
+                ShowLabel = on => EditValues(target, o => ValueLabels.WithShown(o, on), on ? "label on" : "label off"),
                 Preview = (key, si) =>
                 {
-                    if (double.IsNaN(si)) return CardModelFor(objectId);
-                    var slide = CurrentSlide();
-                    if (slide is null || UnitHolding(slide, objectId) is not { } unit) return null;
-                    return CardModelFor(objectId, ValueDrag.Plan(ValueDoc(unit), registry, objectId, key, si, lang).Table);
+                    if (LiveValueUnit(target) is not { } unit) return null;
+                    if (double.IsNaN(si)) return CardModelFor(unit, objectId);
+                    return CardModelFor(unit, objectId, ValueDrag.Plan(ValueDoc(unit), registry, objectId, key, si, lang).Table);
                 },
                 Commit = (key, si) =>
                 {
-                    var slide = CurrentSlide();
-                    if (slide is null || UnitHolding(slide, objectId) is not { } unit) return null;
+                    if (LiveValueUnit(target) is not { } unit) return null;
                     var plan = ValueDrag.Plan(ValueDoc(unit), registry, objectId, key, si, lang);
-                    return EditValues(objectId, o => ValueDrag.Apply(registry, o, key, si, plan.Released, lang, ValueLevelSetting.Digits(Level())), "drag " + key);
+                    return EditValues(target, o => ValueDrag.Apply(registry, o, key, si, plan.Released, lang, ValueLevelSetting.Digits(Level())), "drag " + key);
                 },
                 Mute = checkId =>
                 {
-                    if (Presentation() is not { } p) return null;
+                    if (LiveValueUnit(target) is not { } unit || Presentation() is not { } p) return null;
                     _app.StartNewUndoEntry();
                     ValueDocSettings.Mute(p, checkId, true);
                     _badgeDoc = null;
                     Log.Info("Check muted: " + checkId);
-                    return CardModelFor(objectId);
+                    return CardModelFor(unit, objectId);
                 },
             };
             Log.Info("Value card: " + model.Title + (focusKey is null ? "" : " [" + focusKey + "]"));
             var calculator = ValueCard.ShowCard(model, focusKey, at, _view?.MainWindow ?? IntPtr.Zero, lang, actions);
-            if (calculator == ValueCard.SheetCommand) ShowCalcSheet(new[] { objectId });
-            else if (calculator == ValueCard.ReferencesCommand) ShowLimitsAndSources(objectId);
+            if (calculator == ValueCard.SheetCommand && LiveValueUnit(target) is not null) ShowCalcSheet(new[] { objectId });
+            else if (calculator == ValueCard.ReferencesCommand) ShowLimitsAndSources(target);
             else if (calculator is not null) CalculatorDialog.ShowCalculator(lang, calculator);
             if (_mode == Mode.Armed && _view is { } view) { ShowBar(view); DrawPointHandles(view); }
         }
 
-        private void ShowLimitsAndSources(string id)
+        private void ShowLimitsAndSources(CardTarget target)
         {
-            if (CurrentSlide() is not { } slide || Presentation() is not { } presentation
-                || UnitHolding(slide, id) is not { } unit || unit.Doc.Get(id) is not { } o) return;
+            var id = target.ObjectId;
+            if (Presentation() is not { } presentation || LiveValueUnit(target) is not { } unit || unit.Doc.Get(id) is not { } o) return;
             var registry = _registry();
             var lang = _lang();
             var doc = ValueDoc(unit);
@@ -461,7 +481,7 @@ namespace InventaSketch.AddIn.OnSlide
 
         private SketchObject? ValueObjectOf(PowerPoint.Slide slide, string shapeName, out SketchUnit? unit)
         {
-            unit = SketchUnits.Read(slide.Shapes[shapeName]);
+            unit = NamedValueUnit(slide, shapeName);
             var registry = _registry();
             return unit?.Objects.FirstOrDefault(o => ValueModel.HasValues(registry.Type(o.Type)));
         }
@@ -470,16 +490,16 @@ namespace InventaSketch.AddIn.OnSlide
         internal string ValuesOf(string shapeName) => OnUi(() =>
         {
             var slide = CurrentSlide();
-            if (slide is null || ValueObjectOf(slide, shapeName, out _) is not { } o) return "";
-            return CardModelFor(o.Id)?.Describe() ?? "";
+            if (slide is null || ValueObjectOf(slide, shapeName, out var unit) is not { } o) return "";
+            return CardModelFor(unit, o.Id)?.Describe() ?? "";
         });
 
         /// <summary>The element's plausibility warnings as the card lists them ("id|text" per line; automation).</summary>
         internal string ChecksOf(string shapeName) => OnUi(() =>
         {
             var slide = CurrentSlide();
-            if (slide is null || ValueObjectOf(slide, shapeName, out _) is not { } o) return "";
-            return string.Join("\n", (CardModelFor(o.Id)?.Checks ?? Array.Empty<CardCheck>()).Select(c => c.Id + "|" + c.Text));
+            if (slide is null || ValueObjectOf(slide, shapeName, out var unit) is not { } o) return "";
+            return string.Join("\n", (CardModelFor(unit, o.Id)?.Checks ?? Array.Empty<CardCheck>()).Select(c => c.Id + "|" + c.Text));
         });
 
         /// <summary>Mutes or unmutes a check in the presentation (automation, as the card's "Mute").</summary>
@@ -507,8 +527,8 @@ namespace InventaSketch.AddIn.OnSlide
             if (slide is null || ValueObjectOf(slide, shapeName, out _) is not { } o) return "no element with values";
             try
             {
-                EditValues(o.Id, x => ValueEdits.Set(_registry(), x, key, text, _lang()), "set " + key);
-                return "";
+                return EditValues(new CardTarget(slide, shapeName, o.Id), x => ValueEdits.Set(_registry(), x, key, text, _lang()), "set " + key)
+                    is null ? "no element with values" : "";
             }
             catch (Exception ex) when (ex is FormatException or ArgumentException)
             {
@@ -521,8 +541,7 @@ namespace InventaSketch.AddIn.OnSlide
         {
             var slide = CurrentSlide();
             if (slide is null || ValueObjectOf(slide, shapeName, out _) is not { } o) return false;
-            EditValues(o.Id, x => ValueEdits.Clear(_registry(), x, key), "clear " + key);
-            return true;
+            return EditValues(new CardTarget(slide, shapeName, o.Id), x => ValueEdits.Clear(_registry(), x, key), "clear " + key) is not null;
         });
 
         /// <summary>Switches the values label of a shape's element (one undo step).</summary>
@@ -530,8 +549,7 @@ namespace InventaSketch.AddIn.OnSlide
         {
             var slide = CurrentSlide();
             if (slide is null || ValueObjectOf(slide, shapeName, out _) is not { } o) return false;
-            EditValues(o.Id, x => ValueLabels.WithShown(x, on), on ? "label on" : "label off");
-            return true;
+            return EditValues(new CardTarget(slide, shapeName, o.Id), x => ValueLabels.WithShown(x, on), on ? "label on" : "label off") is not null;
         });
 
         /// <summary>Drags a value as the card's grip does: preview=true returns the card text while held, false stores it.</summary>
@@ -542,8 +560,8 @@ namespace InventaSketch.AddIn.OnSlide
             var registry = _registry();
             var lang = _lang();
             var plan = ValueDrag.Plan(ValueDoc(unit), registry, o.Id, key, si, lang);
-            if (preview) return CardModelFor(o.Id, plan.Table)?.Describe() ?? "";
-            return EditValues(o.Id, x => ValueDrag.Apply(registry, x, key, si, plan.Released, lang, ValueLevelSetting.Digits(Level())), "drag " + key)?.Describe() ?? "";
+            if (preview) return CardModelFor(unit, o.Id, plan.Table)?.Describe() ?? "";
+            return EditValues(new CardTarget(slide, shapeName, o.Id), x => ValueDrag.Apply(registry, x, key, si, plan.Released, lang, ValueLevelSetting.Digits(Level())), "drag " + key)?.Describe() ?? "";
         });
 
         /// <summary>The conflict badge of the selected element: "conflict" while it would be drawn, else "".</summary>

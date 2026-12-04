@@ -22,7 +22,7 @@ Screenshots go to `local-resources/powerpoint-tests/` (git-ignored). Details: [d
 After the LibreOffice exchange test saves its edited copy, run the following from the repository root with PowerPoint closed.
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\powerpoint-com\Invoke-IskReturnedCopy.ps1 -Fixture .\local-resources\libreoffice-tests\calc6-mirror-r1\from-powerpoint-edited.pptx
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\powerpoint-com\Invoke-IskReturnedCopy.ps1 -Fixture .\local-resources\libreoffice-tests\calc6-release-255\from-powerpoint-edited.pptx
 ```
 
-The standalone check selects the resistor on each slide and reads the current from its open value card. It expects 2 A and 4 A. It changes slide 2 to 5 A in a separate copy, saves and reopens that copy, then checks 2 A and 5 A. The command prints the path to its JSON report and screenshots. Use `-OutDir` for a specific output directory.
+Pass the actual path produced by the LibreOffice exchange run. The check selects the resistor on each slide and reads its entered current through the running COM add-in. It also reads the two independent model properties in the saved PPTX. Both checks must find 2 A and 4 A in the return file, then 2 A and 5 A after editing slide 2 in a working copy and reopening it. The command prints the JSON report path. Use `-OutDir` for a specific output directory and `-CardScreenshot` to capture the visible card after the exchange checks pass.
