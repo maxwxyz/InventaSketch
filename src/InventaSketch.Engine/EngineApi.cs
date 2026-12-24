@@ -73,6 +73,12 @@ namespace InventaSketch.Engine
                 ["suggestions"] = SuggestionsCore,
                 ["quickAdd"] = QuickAddCore,
                 ["followers"] = FollowersCore,
+                ["lockedSlideAxis"] = r =>
+                {
+                    var s = S(r);
+                    var axis = Coupling.LockedSlideAxis(Registry, s.Doc, s.Resolve(r.Ids), s.Lang);
+                    return new { axis = axis is { } v ? new { x = v.X, y = v.Y } : null };
+                },
                 ["nextItems"] = NextItemsCore,
                 ["replaceItem"] = ReplaceItemCore,
                 ["conversions"] = ConversionsCore,

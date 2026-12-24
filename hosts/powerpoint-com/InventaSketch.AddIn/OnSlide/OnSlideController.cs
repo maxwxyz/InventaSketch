@@ -28,6 +28,7 @@ namespace InventaSketch.AddIn.OnSlide
         /// <summary>Screen rectangle "x,y,w,h" (device pixels) of the floating bar as last shown (UI tests).</summary>
         internal string LastBarRect { get; private set; } = "";
 
+        private Vec2? _lockedSlideAxis;
         private enum Mode { Idle, Armed, Place, Drag, Pie, Resize, EditPoint, Rotate, Band, Connect, Branch, Draw, Port, Turn, Multi, Sketch, Grip }
 
         private static readonly Color Ghost = Color.FromArgb(240, 140, 0);
@@ -406,6 +407,12 @@ namespace InventaSketch.AddIn.OnSlide
                     if (CurrentSlide() is not null) OnSelectionChange(_app.ActiveWindow.Selection);
                     return;
                 }
+                if (_view is { } dragView && _mode is (Mode.Drag or Mode.Resize or Mode.EditPoint or Mode.Rotate or Mode.Band or Mode.Connect or Mode.Branch or Mode.Port or Mode.Turn or Mode.Grip)
+                    && !KeyDownNow(VK_LBUTTON) && !ForeignForeground(dragView))
+                {
+                    HandleMouse(WM_LBUTTONUP, _lastPointerSample, dragView);
+                    return;
+                }
                 if (_mode is Mode.Drag or Mode.Pie or Mode.Resize or Mode.EditPoint or Mode.Rotate or Mode.Connect or Mode.Branch or Mode.Draw or Mode.Port or Mode.Turn or Mode.Grip) return;
                 using var dpi = DpiScope.PerMonitor();
                 var view = SlideView.Current(_app);
@@ -425,8 +432,9 @@ namespace InventaSketch.AddIn.OnSlide
                     }
                 }
                 // Native moves/resizes of the armed unit (mouse, arrow keys, format pane): re-read and re-arm.
-                if (_mode == Mode.Armed && _unit is not null)
+                if (_mode == Mode.Armed && _unit is not null && !KeyDownNow(VK_LBUTTON))
                 {
+                    // PowerPoint owns a native drag until release. Replacing its selected shape mid-drag loses the release target.
                     var s = _unit.Shape;
                     var b = _unit.BoundsPt;
                     if (Math.Abs(s.Left - b.X) > 0.01 || Math.Abs(s.Top - b.Y) > 0.01 || Math.Abs(s.Width - b.Width) > 0.01 || Math.Abs(s.Height - b.Height) > 0.01)
@@ -815,6 +823,11 @@ namespace InventaSketch.AddIn.OnSlide
                         var snap = NoSnap()
                             ? SnapResult.None(raw)
                             : Snapper.SnapMove(coupled ? _dragAnchors : _unitAnchors, raw, coupled ? _dragTargets : _targets, Options(view));
+                        if (!KeyDown(VK_MENU) && AddInSettings.Anchor && _lockedSlideAxis is { } axis)
+                        {
+                            var axial = snap.Delta.Dot(axis);
+                            if (Math.Abs(axial) > 1e-6) snap = SnapResult.None(snap.Delta - axis * axial);
+                        }
                         _dragCoupled = coupled;
                         _delta = snap.Delta;
                         _guides = snap.Guides;

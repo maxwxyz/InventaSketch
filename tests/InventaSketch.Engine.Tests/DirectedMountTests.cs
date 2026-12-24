@@ -56,6 +56,17 @@ namespace InventaSketch.Engine.Tests
             Assert.True(mount.P.DistanceTo(flange.P) < 1e-3, "the gripper stays on the flange");
             Assert.True((mount.Direction!.Value + flange.Direction!.Value).Length < 1e-3, "the gripper turns with the tool axis");
             Assert.NotEqual(gripper.Transform.Rotation, result.Get(gripper.Id)!.Transform.Rotation);
+
+            var link = Assert.Single(Links.For(Reg, doc, new[] { robot.Id }), l => l.Kind == LinkKind.Mounted);
+            var released = Links.Toggle(doc, link);
+            var separated = Coupling.Propagate(Reg, released, Edits.Move(released, new[] { robot.Id }, new Vec2(12, 0)));
+            Assert.Equal(gripper.Transform, separated.Get(gripper.Id)!.Transform);
+            Assert.DoesNotContain(Links.For(Reg, separated, new[] { robot.Id }), l => l.Kind == LinkKind.Mounted);
+            var open = Assert.Single(Links.For(Reg, released, new[] { gripper.Id }), l => l.Kind == LinkKind.Mounted);
+            Assert.True(open.Released);
+            var recoupled = Links.Toggle(released, open);
+            var moved = Coupling.Propagate(Reg, recoupled, Edits.Move(recoupled, new[] { robot.Id }, new Vec2(12, 0)));
+            Assert.Equal(gripper.Transform.X + 12, moved.Get(gripper.Id)!.Transform.X, 4);
         }
 
         [Fact]

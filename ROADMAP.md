@@ -656,6 +656,23 @@ differential in the gear train speeds, planet pairs (Ravigneaux set, 2026-11-24/
 
 ## Open items
 
+### Locks and mesh plane (2026-12-05, accepted 2026-12-24)
+
+- **Done (Core, engine, COM, web):** a gear in mesh keeps its mesh plane in side views (dragging it across the axis
+  changes the shaft spacing and both diameters; Alt or an open lock lets it slide); a schematic planet carrier slides
+  along its pins and changes its width around the planet; robot tools and other mounted parts have a lock that releases
+  them; a ring gear dragged onto a pinion snaps into mesh, not only the pinion into the ring; interrupted drags end
+  cleanly in COM and web.
+- **Checked:** in Windows PowerPoint with the scenarios `side-locks`, `mount-lock-cycle` and `module-lock-cycle` (one
+  element of each of 19 modules); in the web dev page with real mouse events (headless Edge: axial and radial drag, Alt,
+  undo, open lock, lost window focus).
+- **Open:** LibreOffice applies the same rule through the engine after a drag, not run there yet; PowerPoint in a browser
+  is part of the [release acceptance](#release-acceptance-for-01).
+- **Web start time:** the library builds all of its roughly 1,800 SVG thumbnails at once. In headless Edge without a GPU
+  this kept the dev page busy for 10 s to more than a minute after the engine was ready; without the images it was usable
+  after 8–10 s. Measure it in the sidebar and in PowerPoint on the web, then load thumbnails only when they scroll
+  into view.
+
 ### Library round of 2026-11-26 (gap analysis: elements, connections, logic, combinations)
 
 A gap analysis over all 21 modules (about 660 types) led to two rounds of additions, all on `main` with unit tests

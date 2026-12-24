@@ -70,7 +70,7 @@ type MotionChange = { degrees: number } | { index: number; x: number; y: number 
 type CouplingChange = { dx: number; dy: number } | { sx: number; sy: number; pivotX: number; pivotY: number };
 
 type Drag =
-  | { kind: "move"; ids: string[]; start: Vec2; dx: number; dy: number; moved: boolean; startClient: Vec2; followers?: string[] }
+  | { kind: "move"; ids: string[]; start: Vec2; dx: number; dy: number; moved: boolean; startClient: Vec2; followers?: string[]; lockedAxis?: Vec2 | null }
   | { kind: "scale"; ids: string[]; frame: Frame; sx: number; sy: number; single?: ObjectInfo; centred: boolean; last?: { p: Vec2; client: Vec2; free: boolean; alt: boolean }; result?: ResizeResult }
   | { kind: "rotate"; ids: string[]; frame: Frame; startAngle: number; delta: number }
   | { kind: "point"; obj: ObjectInfo; index: number; pos: Vec2; startClient: Vec2; moved: boolean }
@@ -273,7 +273,13 @@ export class Stage {
     this.svg.addEventListener("pointerdown", (e) => this.onDown(e));
     this.svg.addEventListener("pointermove", (e) => this.onMove(e));
     this.svg.addEventListener("pointerup", (e) => this.onUp(e));
-    this.svg.addEventListener("pointercancel", () => this.cancelDrag());
+    const interrupt = () => {
+      if (this.sketch?.drawing) this.cancelSketch();
+      if (this.drag && !(this.drag.kind === "draw" && this.drag.sticky)) this.cancelDrag();
+    };
+    this.svg.addEventListener("pointercancel", (e) => { if (e.isPrimary) interrupt(); });
+    this.svg.addEventListener("lostpointercapture", (e) => { if (e.isPrimary) interrupt(); });
+    window.addEventListener("blur", interrupt);
     this.svg.addEventListener("pointerleave", () => {
       if (this.drag) return;
       this.clearGhost();
@@ -1300,6 +1306,7 @@ export class Stage {
   }
 
   private onDown(e: PointerEvent): void {
+    if (!e.isPrimary) return;
     this.el.focus({ preventScroll: true });
     const p = this.toPage(e.clientX, e.clientY);
     if (this.sketch && e.button === 0) {
@@ -1521,6 +1528,11 @@ export class Stage {
   }
 
   private onMove(e: PointerEvent): void {
+    if (!e.isPrimary) return;
+    if (this.sketch?.drawing && !(e.buttons & 1)) this.cancelSketch();
+    const active = this.drag;
+    if (active && !(active.kind === "draw" && active.sticky)
+        && !(e.buttons & (active.kind === "pan" ? 5 : 1))) this.cancelDrag();
     const p = this.toPage(e.clientX, e.clientY);
     if (this.sketch?.drawing) {
       const last = this.sketch.points[this.sketch.points.length - 1];
@@ -1636,6 +1648,15 @@ export class Stage {
             this.hideSnapLabel();
           }
           session.couple = true;
+          if (!e.altKey) {
+            if (d.lockedAxis === undefined) d.lockedAxis = session.lockedSlideAxis(d.ids);
+            if (d.lockedAxis) {
+              const axial = dx * d.lockedAxis.x + dy * d.lockedAxis.y;
+              dx -= axial * d.lockedAxis.x;
+              dy -= axial * d.lockedAxis.y;
+              if (Math.abs(axial) > 1e-6) { this.guides.replaceChildren(); this.hideSnapLabel(); }
+            }
+          }
           d.dx = dx; d.dy = dy;
           // Live coupling preview (meshing gears, belts, parts on a shaft) in blue, about 15 times a second; Alt: none.
           if (!e.altKey && (dx !== 0 || dy !== 0)) this.couplingThrottle.push(d.ids, { dx, dy });
@@ -1785,6 +1806,7 @@ export class Stage {
   }
 
   private onUp(e: PointerEvent): void {
+    if (!e.isPrimary) return;
     const sk = this.sketch;
     if (sk?.drawing) {
       if (this.svg.hasPointerCapture(e.pointerId)) this.svg.releasePointerCapture(e.pointerId);
@@ -2016,7 +2038,8 @@ export class Stage {
     if (d?.kind === "port" || d?.kind === "branch") this.ghost.replaceChildren();
     if (d?.kind === "grip") this.clearGripPreview(d.id);
     if (d?.kind === "motion") this.clearMotionPreview(d);
-    if (d && "ids" in d) this.resetPreview(d.ids);
+    if (d?.kind === "move") this.resetPreview([...d.ids, ...(d.followers ?? [])]);
+    else if (d && "ids" in d) this.resetPreview(d.ids);
     else this.drawOverlay();
   }
 

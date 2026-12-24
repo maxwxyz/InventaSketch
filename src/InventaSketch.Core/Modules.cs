@@ -579,6 +579,9 @@ namespace InventaSketch.Core
         /// </summary>
         public bool NoMesh { get; init; }
 
+        /// <summary>A mounted hub can slide along this finite axis when its support moves or changes size.</summary>
+        public bool SlidingSupport { get; init; }
+
         /// <summary>The unit direction of a directed point anchor, else null.</summary>
         public Vec2? Direction => HasDirection && (Q - P).Length > 1e-9 ? (Q - P).Normalized() : null;
         public static Anchor Circle(AnchorRole role, Vec2 c, double r) => new(AnchorKind.Circle, role, c, default, r);

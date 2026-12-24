@@ -926,8 +926,9 @@ namespace InventaSketch.Modules.Mechanical
         /// <summary>Schematic carrier: the two pins are axes (planets sit on them).</summary>
         private static IEnumerable<Anchor> CarrierStickAnchors(Pen p, SketchObject o) => new[]
         {
-            Anchor.Segment(AnchorRole.Axis, p.V(-6, -CarrierR), p.V(8, -CarrierR)) with { Id = "pin0" },
-            Anchor.Segment(AnchorRole.Axis, p.V(-6, CarrierR), p.V(8, CarrierR)) with { Id = "pin1" },
+            Anchor.Segment(AnchorRole.Axis, p.V(-10, 0), Vec2.Zero) with { Id = "carrier-shaft", SlidingSupport = true },
+            Anchor.Segment(AnchorRole.Axis, p.V(-6, -CarrierR), p.V(8, -CarrierR)) with { Id = "pin0", SlidingSupport = true },
+            Anchor.Segment(AnchorRole.Axis, p.V(-6, CarrierR), p.V(8, CarrierR)) with { Id = "pin1", SlidingSupport = true },
         };
 
         // ------------------------------------------------------------------ differential

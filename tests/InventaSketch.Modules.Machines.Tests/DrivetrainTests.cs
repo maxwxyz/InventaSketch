@@ -319,10 +319,13 @@ namespace InventaSketch.Modules.Machines.Tests
             var after = Coupling.Propagate(r, doc, Edits.Move(doc, new[] { ids["shaft1"] }, new Vec2(0, -4)));
             foreach (var k in new[] { "engine", "clutch", "emachine", "gear1" })
                 Near(Pos(doc, ids[k]) + new Vec2(0, -4), Pos(after, ids[k]), k);
-            // Moving the axle carries the differential, the final gear and both wheels.
+            // The axle carries the differential and wheels. The final gear follows radially and stays in its mesh plane.
             after = Coupling.Propagate(r, doc, Edits.Move(doc, new[] { ids["axle"] }, new Vec2(3, 6)));
-            foreach (var k in new[] { "diff", "gear4", "wheelL", "wheelR" })
+            foreach (var k in new[] { "diff", "wheelL", "wheelR" })
                 Near(Pos(doc, ids[k]) + new Vec2(3, 6), Pos(after, ids[k]), k);
+            Near(Pos(doc, ids["gear4"]) + new Vec2(0, 6), Pos(after, ids["gear4"]), "gear4");
+            Assert.Contains(Links.For(r, after, new[] { ids["gear4"] }), link =>
+                link.Kind == LinkKind.Mesh && link.Other(ids["gear4"]) == ids["gear3"]);
             Assert.Equal(Pos(doc, ids["emachine"]), Pos(after, ids["emachine"]));
         }
 

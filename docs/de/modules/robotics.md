@@ -246,16 +246,18 @@ schweißzange, klebedüse, energiekette, …).
 - Robotersockel: **Mount** `base` (Fuß auf dem Boden; beim Delta oben auf der Grundplatte). Er rastet auf dem Mount
   `top` des Robotersockels, dem Mount `deck` des mobilen Roboters (mobiler Manipulator, z. B. Cobot auf FTF) oder dem
   Mount `carriage` der Linearachse ein (siehe „Roboter auf Trägern“ unten).
-- Roboterflansch: **Mount** `flange` – der eigene Mount `flange` eines Greifers oder Werkzeugs rastet dort ein (Mount auf
-  Mount); dazu **Port** `tcp` am selben Punkt für TCP-Marken und Koordinatensysteme (Port auf Port). Seit 25.11.2026 ist
-  der Flansch-Mount entlang der Werkzeugachse **gerichtet** (`Anchor.Directed`, wo die Achse in der Ansicht sichtbar ist),
-  und die Mounts der Werkzeuge zeigen zum Roboter zurück: Der Flansch bietet ein „+“ (Anbau-Port `mount.flange`) mit den
-  Greifern und Werkzeugen, das gewählte wird **zur Werkzeugachse gedreht** auf den Flansch gesetzt (in PowerPoint
-  geprüft, Szenario `robot-tool`). Ein auf den Flansch gezogenes Werkzeug rastet nur in der Lage ein. Das Werkzeug wird
-  so skaliert, dass seine Flanschplatte zum Roboterflansch passt (beide Flächen geben ihren Radius an), und ein am
-  Flansch angedocktes Werkzeug **folgt**, wenn sich ein Gelenk dreht oder der Roboter bewegt wird (`Coupling.Propagate`
-  dreht und verschiebt an einem gerichteten Mount angedockte Teile; in PowerPoint geprüft: A5 + 15° dreht den Greifer am
-  Flansch von −30° auf −15°).
+- Roboterflansch: **Mount** `flange` – der eigene Mount `flange` eines Greifers oder Werkzeugs rastet dort ein (Mount
+  auf Mount); dazu **Port** `tcp` am selben Punkt für TCP-Marken und Koordinatensysteme (Port auf Port). Seit
+  25.11.2026 ist der Flansch-Mount entlang der Werkzeugachse **gerichtet** (`Anchor.Directed`, wo die Achse in der
+  Ansicht sichtbar ist), und die Mounts der Werkzeuge zeigen zum Roboter zurück: Der Flansch bietet ein „+“ (Anbau-Port
+  `mount.flange`) mit den Greifern und Werkzeugen, das gewählte wird **zur Werkzeugachse gedreht** auf den Flansch
+  gesetzt (in PowerPoint geprüft, Szenario `robot-tool`). Ein auf den Flansch gezogenes Werkzeug rastet nur in der Lage
+  ein. Das Werkzeug wird so skaliert, dass seine Flanschplatte zum Roboterflansch passt (beide Flächen geben ihren
+  Radius an), und ein am Flansch angedocktes Werkzeug **folgt**, wenn sich ein Gelenk dreht oder der Roboter bewegt
+  wird (`Coupling.Propagate` dreht und verschiebt an einem gerichteten Mount angedockte Teile; in PowerPoint geprüft:
+  A5 + 15° dreht den Greifer am Flansch von −30° auf −15°). Die Verbindung hat ein Schloss: Ein Klick löst das
+  Werkzeug, sodass es beim Verschieben des Roboters stehen bleibt (Szenario `mount-lock-cycle`). Solange
+  sich beide noch berühren, koppelt ein weiterer Klick sie wieder.
 - **Werkzeugkette** (seit 26.11.2026): Werkzeugwechsler und Kraft-Momenten-Sensoren sitzen zwischen Flansch und
   Werkzeug. Ihr Mount `flange` (oben, zum Roboter gerichtet) dockt am Roboterflansch oder an der Werkzeugseite eines
   anderen Teils an; ihr Mount `tool` (unten, zum Werkzeug gerichtet) nimmt das nächste Teil auf. Jeder bietet ein „+“

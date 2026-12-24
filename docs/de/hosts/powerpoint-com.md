@@ -406,22 +406,34 @@ UX-Runde (2026-11-20, nach Rückmeldung des Maintainers):
   Pin-ID) und folgen, wenn das Element verschoben, gedreht oder skaliert wird (ein Rückgängig-Schritt); wird die Linie
   selbst verschoben, lösen sich ihre Enden. Geprüft: ein am Zahnradrand eingerasteter Pfeil folgte dem gezogenen Zahnrad.
 - **Kopplung** (bei eingeschaltetem Verankern; mit Alt frei bearbeiten; `Coupling.Propagate` in Core, über Einheiten
-  hinweg angewendet von `SketchUnits.RedrawDependents`): Zahnräder, deren Teilkreise sich berühren, bleiben im Eingriff.
-  Wird ein Rad vom Partner weggezogen (oder herangeschoben), skalieren beide um denselben Faktor, das Übersetzungs-
-  verhältnis bleibt und der Partner behält seinen Mittelpunkt; ein wachsendes Rad (Größe, Zähnezahl) schiebt seine
-  Partner samt Wellen und restlichem Getriebezug entlang der Mittenlinie. Zahnräder, Lager und Naben, deren Nabe auf
-  einer Wellenachse liegt, folgen der Welle (verschieben, drehen, strecken); das Rad allein verschoben gleitet. Rad und
-  Welle mit gleicher Nabe (Stirnansicht) bewegen sich gemeinsam. Beim Skalieren eines Rads im Eingriff rastet es nicht
-  mehr am Partner ein. Geprüft am 21.11.2026: ein um 9,35 mm weggezogenes Rad skalierte beide Räder um 1,37 im Eingriff.
+  hinweg angewendet von `SketchUnits.RedrawDependents`): Zahnräder, deren Teilkreise sich berühren, bleiben im
+  Eingriff. Wird ein Rad vom Partner weggezogen (oder herangeschoben), skalieren beide um denselben Faktor, das
+  Übersetzungsverhältnis bleibt und der Partner behält seinen Mittelpunkt; ein wachsendes Rad (Größe, Zähnezahl)
+  schiebt seine Partner samt Wellen und restlichem Getriebezug entlang der Mittenlinie. Zahnräder, Lager und Naben,
+  deren Nabe auf einer Wellenachse liegt, folgen der Welle (verschieben, drehen, strecken); ein Rad ohne Eingriff
+  gleitet allein verschoben auf ihr. Ein Rad im Eingriff bleibt in Seitenansichten in seiner Eingriffsebene: entlang
+  der Achse gezogen bleibt es stehen, quer dazu ändern sich Achsabstand und beide Durchmesser
+  (`Coupling.LockedSlideAxis`). Mit Alt oder offenem Schloss gleitet es; beide Räder zusammen verschieben die
+  Eingriffsebene. Ein schematischer Planetenträger gleitet auf seinen Bolzen und ändert seine Breite, während der
+  Planet stehen bleibt (`Anchor.SlidingSupport`). Rad und Welle mit gleicher Nabe (Stirnansicht) bewegen sich
+  gemeinsam. Beim Skalieren eines Rads im Eingriff rastet es nicht mehr am Partner ein. Geprüft am 21.11.2026: ein um
+  9,35 mm weggezogenes Rad skalierte beide Räder um 1,37 im Eingriff. Eingriffsebene und Planetenträger geprüft am
+  24.12.2026 (Szenario `side-locks`).
 - **Was verbunden ist (Schloss-Marker):** Eine ausgewählte Einheit zeigt neben jeder Stelle, an der sie ein anderes
-  Element berührt und ihm folgt (`Links.For`), ein kleines Schloss: Zahnräder im Eingriff (auf der Mittenlinie), Teile auf
-  einer Welle (an der Nabe), konzentrische Teile, angedockte Linienenden. Geschlossenes blaues Schloss: gekoppelt, bewegt
-  oder skaliert sich mit. Offenes graues Schloss: berührt, aber gelöst, oder ein Linienende liegt auf einem Anschluss,
-  ohne angedockt zu sein. Beim Überfahren steht da, was es ist und was ein Klick tut („Eingriff mit Stirnrad: gekoppelt –
-  Klick löst“); ein Klick schaltet um (`Links.Toggle`, ein Rückgängig-Schritt). Ein gelöstes Paar wird an beiden Objekten
-  gespeichert (`SketchObject.Released`) und vergessen, sobald sie sich nicht mehr berühren; wieder zusammengefangene Teile
-  sind also wieder gekoppelt. Die Marker sitzen neben dem Berührpunkt, damit man ein Zahnrad weiter an seiner Mitte und
-  eine Linie an ihrem Ende ziehen kann. Nur bei eingeschaltetem Verankern.
+  Element berührt und ihm folgt (`Links.For`), ein kleines Schloss: Zahnräder im Eingriff (auf der Mittenlinie), Teile
+  auf einer Welle (an der Nabe), konzentrische Teile, zusammenpassende Montageflächen wie Roboterflansch und Greifer
+  (`LinkKind.Mounted`), angedockte Linienenden. Geschlossenes blaues Schloss: gekoppelt, bewegt oder skaliert sich mit.
+  Offenes graues Schloss: berührt, aber gelöst, oder ein Linienende liegt auf einem Anschluss, ohne angedockt zu sein.
+  Beim Überfahren steht da, was es ist und was ein Klick tut („Eingriff mit Stirnrad: gekoppelt – Klick löst“); ein
+  Klick schaltet um (`Links.Toggle`, ein Rückgängig-Schritt). Ein gelöstes Paar wird an beiden Objekten gespeichert
+  (`SketchObject.Released`) und vergessen, sobald sie sich nicht mehr berühren; wieder zusammengefangene Teile sind
+  also wieder gekoppelt. Die Marker sitzen neben dem Berührpunkt, damit man ein Zahnrad weiter an seiner Mitte und eine
+  Linie an ihrem Ende ziehen kann. Nur bei eingeschaltetem Verankern. Geprüft am 24.12.2026: `module-lock-cycle` (je
+  ein Element aus 19 Modulen: verbinden, verschieben, skalieren, lösen, wieder koppeln) und `mount-lock-cycle` (Roboter
+  mit Greifer, Motor mit Welle).
+- **Unterbrochenes Ziehen:** Kommt das Loslassen der Maustaste nicht im Add-in an, endet das Ziehen an der letzten
+  Zeigerposition, statt am Zeiger zu kleben. Während PowerPoint selbst eine Form zieht oder skaliert, liest das Add-in
+  die neue Lage erst nach dem Loslassen.
 - **Antriebe, Riemen und Ketten:** Ein Motor, eine E-Maschine oder ein Verbrennungsmotor auf einer Welle nimmt die Welle
   (samt ihren Teilen) mit, wenn man ihn verschiebt (`ObjectType.DrivesShaft`); ein Zahnrad gleitet weiter auf seiner Welle.
   Riemen und Ketten, deren Endnaben auf zwei Scheiben oder Kettenrädern liegen (`ObjectType.SpansHubs`), folgen einer

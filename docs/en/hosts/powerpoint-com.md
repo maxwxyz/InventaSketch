@@ -416,17 +416,26 @@ UX round (2026-11-20, from the maintainer's feedback):
   `SketchUnits.RedrawDependents`): gears whose pitch circles touch stay in mesh. Pulling a gear away from its partner
   (or pushing it closer) scales both by the same factor, so the ratio stays and the partner keeps its centre; a gear
   that grows (resize, teeth) pushes its partners with their shafts and the rest of the train along the centre line.
-  Gears, bearings and hubs whose hub lies on a shaft axis follow the shaft (move, rotate, stretch); moving the gear
-  alone slides it. A gear and a shaft with the same hub (axial view) move together. Resizing a meshed gear no longer
-  snaps against its partner. Verified 2026-11-21: a gear pulled 9.35 mm away scaled both gears by 1.37 in mesh.
+  Gears, bearings and hubs whose hub lies on a shaft axis follow the shaft (move, rotate, stretch); moving an unmeshed
+  gear alone slides it. A gear in mesh keeps its mesh plane in side views: dragged along its axis it stays, dragged
+  across it the shaft spacing and both diameters change (`Coupling.LockedSlideAxis`). Alt or an open lock lets it
+  slide; moving both gears moves the mesh plane. A schematic planet carrier slides along its pins and changes its width
+  while the planet stays in place (`Anchor.SlidingSupport`). A gear and a shaft with the same hub (axial view) move
+  together. Resizing a meshed gear no longer snaps against its partner. Verified 2026-11-21: a gear pulled 9.35 mm away
+  scaled both gears by 1.37 in mesh. Mesh plane and carrier verified 2026-12-24 (scenario `side-locks`).
 - **What is connected (lock badges):** a selected unit shows a small lock badge beside every place where it touches
   another element and follows it (`Links.For`): meshing gears (on the centre line), parts on a shaft (at the hub),
-  concentric parts, docked line ends. Closed blue lock: coupled, moves or scales along. Open grey lock: touching but
-  released, or a line end lying on a pin without being docked. Hovering shows what it is and what a click does
-  ("Meshes with Spur gear: coupled – click releases"); a click toggles it (`Links.Toggle`, one undo step). A released
-  pair is stored on both objects (`SketchObject.Released`) and forgotten once they no longer touch, so parts snapped
-  together again are coupled again. The badges sit beside the contact point, so dragging a gear by its centre or a line by
-  its end still works. Shown only while Anchor is on.
+  concentric parts, mating mounting faces such as a robot flange and its gripper (`LinkKind.Mounted`), docked line
+  ends. Closed blue lock: coupled, moves or scales along. Open grey lock: touching but released, or a line end lying on
+  a pin without being docked. Hovering shows what it is and what a click does ("Meshes with Spur gear: coupled – click
+  releases"); a click toggles it (`Links.Toggle`, one undo step). A released pair is stored on both objects
+  (`SketchObject.Released`) and forgotten once they no longer touch, so parts snapped together again are coupled again.
+  The badges sit beside the contact point, so dragging a gear by its centre or a line by its end still works. Shown
+  only while Anchor is on. Verified 2026-12-24: `module-lock-cycle` (one element of each of 19 modules: connect, move,
+  resize, release, couple again) and `mount-lock-cycle` (robot with gripper, motor with shaft).
+- **Interrupted drags:** if the release of the mouse button does not reach the add-in, the drag ends at the last pointer
+  position instead of sticking to the pointer. While PowerPoint itself drags or resizes a shape, the add-in waits for
+  the release before it reads the new position.
 - **Drives, belts and chains:** a motor, e-machine or engine on a shaft takes the shaft (and the parts on it) along when
   it is moved (`ObjectType.DrivesShaft`); a gear still slides along its shaft. Belts and chains whose end hubs lie on two
   pulleys or sprockets (`ObjectType.SpansHubs`) follow a moved pulley: the strand stretches and turns, the other pulley

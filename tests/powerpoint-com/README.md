@@ -21,6 +21,10 @@ The `review-*` scenarios exercise model recovery, window and sidebar context, nu
 selected-slide export. Build `tests/InventaSketch.AddIn.Tests` in Release before running them. The export scenario
 opens its generated PPTX as a ZIP and checks the embedded model data. The sidebar scenario uses the built web UI.
 
+The lock scenarios click the real lock badges: `side-locks` (gears in mesh, planet carrier), `mount-lock-cycle` (robot
+tool, motor shaft) and `module-lock-cycle` (one element per module). Set `ISK_TEST_MODULES` to a comma-separated list
+of modules to limit the last one.
+
 On Windows, `Test-IskRegistration.ps1` exercises registry updates against an in-memory registry. `Test-IskInstaller.ps1`
 checks file replacement and rollback in a temporary profile. Pass `-PackageDirectory dist\InventaSketch-AddIn` to
 the latter to check the generated package's installation helper and uninstaller.

@@ -72,6 +72,7 @@ undo step each (no step when nothing changes).
 | `trace` | `id`, `index` (default: last point), `max` (steps, default 72) | `{ points, closed }`: path of the link's point while the chain's crank turns; empty unless the chain has F = 1 |
 | `drawGhosts` | `id` (a link), `max` (default 4) | state; dashed grey copies of the chain over the crank's range, grouped |
 | `couplingPreview` | `ids`, `dx`/`dy` or `sx`/`sy`/`pivotX`/`pivotY` | `{ ids, svg }`: neighbours the coupling would move or scale, as SVG in page mm (`svg` empty when nothing follows); nothing changes |
+| `lockedSlideAxis` | `ids` | `{ axis }`: unit direction in which a single gear cannot slide while it is in mesh in a side view; no `axis` when it can |
 | `buildPorts` | `id` | `[{ id, kind, x, y, dx, dy, stretch, medium }]`: free build ports in page mm with the outward direction; `stretch` for shaft ends; `medium` for connection ports (`Connect`) and free line ends (`LineEnd`) |
 | `buildItems`, `buildPlace`, `buildStretch` | `id`, `key` (port id), `lang`, `max`; `itemId`; `x`, `y` | library items that dock at the port (`fits` true); state with the docked part selected; state with the shaft end moved |
 | `motionInfo` | `id` | `{ kind: "gear", x, y, coupled }` (turns about its centre with its train), `{ kind: "linkage", dof }` (link of a self-built chain with F >= 1) or `{ kind: "none" }` |
@@ -195,7 +196,10 @@ the units on the slide.
   context bar then starts with "Make it …", which opens the insert box with what the new element can become
   (`nextItems`, typing searches the library; the pick calls `replaceItem`). No thumbnail row is appended to the bar.
 - **Coupling:** moves, resizes and parameter edits keep gears in mesh and gears on their shafts (engine `Coupling`);
-  holding Alt while releasing edits freely (`couple: false`, `Session.couple`).
+  holding Alt while releasing edits freely (`couple: false`, `Session.couple`). A gear in mesh in a side view does not
+  slide along its axis while dragged (`lockedSlideAxis`); Alt or an open lock lets it slide.
+- **Interrupted drags:** a drag whose release got lost (pointer cancelled, capture lost, window left) is dropped and the
+  saved drawing restored. Only the primary pointer draws and drags, so a second finger does not disturb.
 - **Anchor** (settings, on by default, like the COM add-in's ribbon toggle): a line end dragged onto a snap target
   attaches to it and follows when the target moves. Off: the end still snaps but stays where it is.
 - **Pie menu "Label ▸"** for lines, arrows, dimensions and lead lines: entries generated from the type parameters
@@ -357,10 +361,10 @@ Pure rules in `src/ui/handlelogic.ts` (tests `test/handlelogic.test.ts`); the en
   `resolveHandles` around the fixed frame handles, point diamonds, triangles and grips. Elements smaller than 24 px and
   segments shorter than 28 px get no corner dots or branch handles.
 - **Lock badges** (only while "Anchor" is on, like the COM toggle): every place where the element touches another and
-  follows it (meshing gears, a part on a shaft, concentric parts, belts, docked line ends; engine `links`) shows a tiny
-  dot on the contact point and a padlock badge beside it – closed: coupled, open and lighter: released; blue with its lead
-  under the pointer, the tooltip says what it is and what a click does. A click releases or couples it (`toggleLink`,
-  one undo step).
+  follows it (meshing gears, a part on a shaft, concentric parts, belts, mounted tools, docked line ends; engine
+  `links`) shows a tiny dot on the contact point and a padlock badge beside it – closed: coupled, open and lighter:
+  released; blue with its lead under the pointer, the tooltip says what it is and what a click does. A click releases
+  or couples it (`toggleLink`, one undo step).
 - **Corner dots and branch handles** on wires, pipes, roads and polylines (`polylineHandles`): a click on the hollow dot
   adds a corner where the dot is drawn, dragging bends the line there in one go (snapped and docked; `insertCorner`, one
   undo step, branches stay docked). A double-click on a corner removes it (`removeCorner`). The branch handle beside the

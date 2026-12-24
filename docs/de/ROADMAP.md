@@ -728,6 +728,23 @@ Differentials, Getriebe bewegen, das Differential in den Drehzahlen des Getriebe
 
 ## Offene Punkte
 
+### Schlösser und Eingriffsebene (05.12.2026, abgenommen 24.12.2026)
+
+- **Erledigt (Core, Engine, COM, Web):** Ein Zahnrad im Eingriff bleibt in Seitenansichten in seiner Eingriffsebene (quer
+  zur Achse gezogen ändern sich Achsabstand und beide Durchmesser; mit Alt oder offenem Schloss gleitet es); ein
+  schematischer Planetenträger gleitet auf seinen Bolzen und ändert seine Breite um den Planeten herum; Roboterwerkzeuge
+  und andere montierte Teile haben ein Schloss, das sie löst; ein auf ein Ritzel gezogenes Hohlrad rastet in den Eingriff
+  ein, nicht nur das Ritzel ins Hohlrad; unterbrochenes Ziehen endet in COM und Web sauber.
+- **Geprüft:** in PowerPoint unter Windows mit den Szenarien `side-locks`, `mount-lock-cycle` und `module-lock-cycle` (je
+  ein Element aus 19 Modulen); in der Web-Entwicklerseite mit echten Mausereignissen (Edge ohne Fenster: axiales und
+  radiales Ziehen, Alt, Rückgängig, offenes Schloss, verlorener Fensterfokus).
+- **Offen:** LibreOffice wendet dieselbe Regel über die Engine nach dem Ziehen an, dort noch nicht ausgeführt; PowerPoint
+  im Browser gehört zur [Release-Abnahme](#release-abnahme-für-01).
+- **Startzeit im Web:** Die Bibliothek baut ihre rund 1.800 SVG-Vorschaubilder alle auf einmal auf. In Edge ohne Fenster
+  und ohne GPU war die Entwicklerseite dadurch nach dem Start der Engine noch 10 s bis über eine Minute beschäftigt; ohne
+  die Bilder war sie nach 8–10 s bedienbar. In der Seitenleiste und in PowerPoint im Web messen und Vorschaubilder dann
+  erst laden, wenn sie ins Bild rollen.
+
 ### Bibliotheksrunde vom 26.11.2026 (Lückenanalyse: Elemente, Verbindungen, Logik, Kombinationen)
 
 Eine Lückenanalyse über alle 21 Module (rund 660 Typen) führte zu zwei Runden von Ergänzungen, alle auf `main` mit

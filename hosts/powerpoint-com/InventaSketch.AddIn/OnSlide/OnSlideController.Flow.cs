@@ -311,6 +311,7 @@ namespace InventaSketch.AddIn.OnSlide
         private void PrepareFollowers(SketchUnit unit)
         {
             _followerIds = new HashSet<string>(StringComparer.Ordinal);
+            _lockedSlideAxis = null;
             _dragPrims = _unitPrims;
             _dragAnchors = _unitAnchors;
             _dragTargets = _targets;
@@ -318,6 +319,7 @@ namespace InventaSketch.AddIn.OnSlide
             {
                 var registry = _registry();
                 var full = SketchUnits.WithContext(unit.Doc, _otherUnits);
+                _lockedSlideAxis = Coupling.LockedSlideAxis(registry, full, unit.Doc.Objects.Keys, _lang());
                 foreach (var id in Coupling.RigidFollowers(registry, full, unit.Doc.Objects.Keys, _lang())) _followerIds.Add(id);
                 if (_followerIds.Count == 0) return;
                 var ctx = new RenderContext(full, _lang());

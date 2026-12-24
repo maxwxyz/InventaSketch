@@ -43,10 +43,20 @@ describe("linked chart operating-point drag", () => {
     expect(classList.toggle).toHaveBeenCalledWith("isk-grip-source", true);
     expect(stage.showScaleLabel).toHaveBeenCalledWith("50 m³/h", { x: 50, y: 30 });
     expect(stage.host.apply).not.toHaveBeenCalled();
-    stage.onUp({ clientX: 49, clientY: 30, pointerId: 1 });
+    stage.onUp({ clientX: 49, clientY: 30, pointerId: 1, isPrimary: true });
     expect(calls).toEqual([{ method: "moveHandle", preview: true, x: 50 }, { method: "moveHandle", x: 49 }]);
     expect(stage.host.apply).toHaveBeenCalledExactlyOnceWith({ revision: 2 }, true);
     expect(classList.remove).toHaveBeenCalledWith("isk-grip-source");
+  });
+
+  it("drops the grip preview if the release was lost before the next hover", () => {
+    const { stage } = dragging();
+    stage.host.pointerMoved = vi.fn();
+    stage.host.pendingInsert = () => undefined;
+    stage.updateReveal = vi.fn();
+    stage.onMove({ isPrimary: true, buttons: 0, clientX: 80, clientY: 40 });
+    expect(stage.dragging).toBe(false);
+    expect(stage.host.apply).not.toHaveBeenCalled();
   });
 
   it("restores the saved drawing on cancel and ignores a delayed preview", () => {
@@ -58,5 +68,13 @@ describe("linked chart operating-point drag", () => {
     expect(ghost.replaceChildren.mock.lastCall).toEqual([]);
     expect(classList.remove).toHaveBeenCalledWith("isk-grip-source");
     expect(stage.partLayer.style.visibility).toBe("");
+  });
+});
+
+describe("locked slide axis of a meshed gear", () => {
+  it("is null when the engine reports none, so the stage asks once per drag", () => {
+    const session = (result: object) => new Session(new Engine({ call: () => JSON.stringify({ ok: true, result }) }), "s");
+    expect(session({}).lockedSlideAxis(["gear"])).toBeNull();
+    expect(session({ axis: { x: 1, y: 0 } }).lockedSlideAxis(["gear"])).toEqual({ x: 1, y: 0 });
   });
 });

@@ -133,13 +133,16 @@ namespace InventaSketch.Core
                     {
                         // Gear meshing: pitch circles touch (external) or a clearly smaller planet inside a ring (internal).
                         // Pulleys and sprockets do not mesh (Anchor.NoMesh): they snap concentric onto hubs instead.
-                        if (m.Kind == AnchorKind.Circle && m.Role == AnchorRole.Pitch && t.Kind == AnchorKind.Circle && t.Role is AnchorRole.Pitch or AnchorRole.PitchInner
+                        if (m.Kind == AnchorKind.Circle && m.Role is AnchorRole.Pitch or AnchorRole.PitchInner && t.Kind == AnchorKind.Circle && t.Role is AnchorRole.Pitch or AnchorRole.PitchInner
+                            && !(m.Role == AnchorRole.PitchInner && t.Role == AnchorRole.PitchInner)
                             && !m.NoMesh && !t.NoMesh)
                         {
-                            var external = t.Role == AnchorRole.Pitch;
+                            var external = m.Role == t.Role;
                             // Nearly equal radii inside a ring are a fit (rotor in stator), handled by the concentric rule.
-                            var fit = !external && m.Radius >= InternalMeshMaxRatio * t.Radius;
-                            var required = external ? m.Radius + t.Radius : t.Radius - m.Radius;
+                            var ringRadius = m.Role == AnchorRole.PitchInner ? m.Radius : t.Radius;
+                            var gearRadius = m.Role == AnchorRole.PitchInner ? t.Radius : m.Radius;
+                            var fit = !external && gearRadius >= InternalMeshMaxRatio * ringRadius;
+                            var required = external ? m.Radius + t.Radius : ringRadius - gearRadius;
                             // Side views (axis in the drawing plane) mesh only with side views on a parallel axis, across it.
                             var ma = m.AxisOf();
                             var ta = t.AxisOf();

@@ -131,7 +131,10 @@ ihr. Hosts rufen sie über `EditorSession.Apply` (Engine, `couple: false` für f
 `Replace` tauscht das Element und behält seine Verbinder. Leitungsabzweige hängen an Schienen anderer Leitungen
 (`Attachments.For`). `Links` listet, wo sich Objekte berühren und einander folgen (mechanische Paare und angedockte
 Linienenden), für Schloss-Marker, und löst oder koppelt ein Paar (`SketchObject.Released`, von `Coupling` bereinigt,
-sobald sich das Paar nicht mehr berührt). `Fitting.Place` setzt ein eingefügtes Teil passend zur Auswahl (auf die Welle,
+sobald sich das Paar nicht mehr berührt). Zusammenpassende gerichtete Mounts sind ein eigenes Paar (`LinkKind.Mounted`).
+In Seitenansichten legt ein Eingriff die axiale Lage fest (`Coupling.LockedSlideAxis`), und eine Achse mit
+`Anchor.SlidingSupport` (Trägerbolzen) darf unter dem getragenen Teil gleiten.
+`Fitting.Place` setzt ein eingefügtes Teil passend zur Auswahl (auf die Welle,
 in Eingriff, durch die Nabe); mit einem Bevorzugungspunkt (`toward`, wo der Nutzer geklickt hat) kommt ein Zahnrad im
 Eingriff in diese Richtung (beliebiger Winkel; in Seitenansichten quer zur Achse; freie Seiten als Rückfall) und ein Teil
 auf einer Welle an die Achsposition, die dem Punkt am nächsten ist, neben die Naben, die schon dort sitzen.

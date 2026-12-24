@@ -130,6 +130,57 @@ namespace InventaSketch.Engine.Tests
             return (Doc(shaftA, gearA, shaftB, gearB), shaftA.Id, gearA.Id, shaftB.Id, gearB.Id);
         }
 
+        [Theory]
+        [InlineData(0)]
+        [InlineData(6)]
+        [InlineData(-6)]
+        public void LockedSideMeshRejectsAxialSlideAndScalesWithShaftSpacing(double radial)
+        {
+            var (doc, _, ga, _, gb) = SchematicPair();
+            var beforeA = doc.Get(ga)!;
+            var beforeB = doc.Get(gb)!;
+            var spacing = beforeB.Transform.Y - beforeA.Transform.Y;
+            var after = Coupling.Propagate(Reg, doc, Edits.Move(doc, new[] { gb }, new Vec2(6, radial)));
+            AssertMeshed(after, ga, gb);
+            Assert.Equal(beforeA.Transform, after.Get(ga)!.Transform);
+            Assert.Equal(beforeB.Transform.X, after.Get(gb)!.Transform.X, 6);
+            foreach (var id in new[] { ga, gb })
+            {
+                Assert.Equal(doc.Get(id)!.Size.W, after.Get(id)!.Size.W, 6);
+                Assert.Equal(doc.Get(id)!.Size.H * (spacing + radial) / spacing, after.Get(id)!.Size.H, 6);
+            }
+            Assert.Contains(Links.For(Reg, after, new[] { ga }), l => l.Kind == LinkKind.Mesh);
+        }
+
+        [Fact]
+        public void ReleasedSideMeshAllowsAxialSlide()
+        {
+            var (doc, _, ga, _, gb) = SchematicPair();
+            Assert.NotNull(Coupling.LockedSlideAxis(Reg, doc, new[] { ga }, Lang.En));
+            var link = Links.For(Reg, doc, new[] { ga }).Single(l => l.Kind == LinkKind.Mesh);
+            var released = Links.Toggle(doc, link);
+            Assert.Null(Coupling.LockedSlideAxis(Reg, released, new[] { ga }, Lang.En));
+            var after = Coupling.Propagate(Reg, released, Edits.Move(released, new[] { ga }, new Vec2(6, 0)));
+            Assert.Equal(doc.Get(ga)!.Transform.X + 6, after.Get(ga)!.Transform.X, 6);
+            Assert.Equal(doc.Get(gb)!.Transform, after.Get(gb)!.Transform);
+        }
+
+        [Theory]
+        [InlineData(0.75)]
+        [InlineData(1.4)]
+        public void CarrierSlidesAndChangesWidthAroundMountedPlanet(double factor)
+        {
+            var carrier = Item("mech.carrier.stick", new Vec2(60, 60));
+            var pin = Reg.PageAnchors(carrier, new RenderContext(Doc(carrier))).First(a => a.Id == "pin0");
+            var planet = Item("mech.spur.stick", (pin.P + pin.Q) * 0.5);
+            var doc = Doc(carrier, planet);
+            var moved = Coupling.Propagate(Reg, doc, Edits.Move(doc, new[] { carrier.Id }, new Vec2(2, 0)));
+            var resized = Coupling.Propagate(Reg, moved, Edits.Update(moved, new[] { carrier.Id },
+                o => o with { Size = new Size2(o.Size.W * factor, o.Size.H) }));
+            Assert.Equal(planet.Transform, resized.Get(planet.Id)!.Transform);
+            Assert.Contains(Links.For(Reg, resized, new[] { carrier.Id }), l => l.Kind == LinkKind.Carried);
+        }
+
         [Fact]
         public void SchematicGearsMeshAndScaleOnlyTheirDiameter()
         {

@@ -68,6 +68,7 @@ namespace InventaSketch.Core
             public bool Meshes = true;
             /// <summary>A strand routed over all its hubs (<see cref="ISpanRoute"/>), not only the first two.</summary>
             public bool Routed;
+            public readonly Dictionary<string, (Vec2 A, Vec2 B)> SlidingPins = new();
             public readonly List<Vec2> Hubs = new();
             public readonly List<(Vec2 A, Vec2 B)> Axes = new();
             /// <summary>Cone apex of a bevel gear seen from the side (<see cref="AnchorRole.Apex"/>), else null.</summary>
@@ -76,7 +77,8 @@ namespace InventaSketch.Core
             public (Vec2 A, Vec2 B, Vec2 N)? Rack;
             /// <summary>The part's <c>fixed</c> flag (a grounded rack stays when its pinion grows: the pinion moves instead).</summary>
             public bool Fixed;
-            public bool Any => Pitch is not null || Hubs.Count > 0 || Axes.Count > 0 || Apex is not null || Rack is not null;
+            public readonly List<Anchor> Mounts = new();
+            public bool Any => Mounts.Count > 0 || Pitch is not null || Hubs.Count > 0 || Axes.Count > 0 || Apex is not null || Rack is not null;
         }
 
         private static Features Read(Registry registry, SketchObject o, RenderContext ctx)
@@ -99,7 +101,13 @@ namespace InventaSketch.Core
                 }
                 else if (a.Kind == AnchorKind.Point && a.Role == AnchorRole.Hub) f.Hubs.Add(a.P);
                 else if (a.Kind == AnchorKind.Point && a.Role == AnchorRole.Apex && f.Apex is null) f.Apex = a.P;
-                else if (a.Kind == AnchorKind.Segment && a.Role == AnchorRole.Axis) f.Axes.Add((a.P, a.Q));
+                else if (a.Kind == AnchorKind.Segment && a.Role == AnchorRole.Axis)
+                {
+                    f.Axes.Add((a.P, a.Q));
+                    if (a.SlidingSupport && a.Id is not null)
+                        f.SlidingPins[a.Id!] = (a.P, a.Q);
+                }
+                else if (a.Kind == AnchorKind.Point && a.Role == AnchorRole.Mount && a.Direction is not null) f.Mounts.Add(a);
                 else if (a.TeethSide() is { } n && f.Rack is null) f.Rack = (a.P, a.Q, n);
             }
             return f;
@@ -117,6 +125,20 @@ namespace InventaSketch.Core
             var d = b.Centre - a.Centre;
             return d.Length < Eps || Math.Abs(d.Dot(ax)) <= 0.2 * d.Length;
         }
+
+        /// <summary>The direction a single gear cannot slide while meshed in a side view.</summary>
+        public static Vec2? LockedSlideAxis(Registry registry, SketchDocument doc, IEnumerable<string> ids, Lang lang)
+        {
+            var selection = ids.Take(2).ToList();
+            if (selection.Count != 1 || doc.Get(selection[0]) is not { } gear) return null;
+            var axis = Read(registry, gear, new RenderContext(doc, lang)).Axis;
+            return axis is not null && Graph(registry, doc, lang).Any(p => p.Kind == LinkKind.Mesh && (p.A == gear.Id || p.B == gear.Id))
+                ? axis : null;
+        }
+
+        internal static bool MountContact(Anchor a, Anchor b)
+            => a.Direction is { } da && b.Direction is { } db && da.Dot(db) < -0.99 && a.P.DistanceTo(b.P) <= 0.3
+               && (a.Id is null || b.Id is null || a.DocksOn(b.Id) || b.DocksOn(a.Id));
 
         /// <summary>Centre distance at which two pitch circles mesh (external pair, or a gear inside a ring gear).</summary>
         private static double MeshDistance(double ra, bool innerA, double rb, bool innerB)
@@ -168,11 +190,11 @@ namespace InventaSketch.Core
                 var now = Directed(doc, b1, new RenderContext(doc, lang).For(registry));
                 foreach (var (other, mounts) in others)
                 {
-                    if (done.Contains(other.Id)) continue;
+                    if (done.Contains(other.Id) || IsReleased(before, id, other.Id)) continue;
                     foreach (var m in mounts)
                     {
                         // Docked: its mount on one of ours, facing it.
-                        var host = old.FirstOrDefault(h => h.P.DistanceTo(m.P) <= 0.3 && h.Direction!.Value.Dot(m.Direction!.Value) < -0.99);
+                        var host = old.FirstOrDefault(h => MountContact(h, m));
                         if (host is null || now.FirstOrDefault(h => h.Id == host.Id) is not { } moved) continue;
                         var d0 = host.Direction!.Value; var d1 = moved.Direction!.Value;
                         var turn = (Math.Atan2(d1.Y, d1.X) - Math.Atan2(d0.Y, d0.X)) * 180 / Math.PI;
@@ -309,7 +331,8 @@ namespace InventaSketch.Core
                         }
                         continue;
                     }
-                    if (j > i && a.Pitch is double ra && b.Pitch is double rb && a.Meshes && b.Meshes && SameMeshKind(a, b))
+                    if (j > i && !(a.Inner && b.Inner) && a.Pitch is double ra && b.Pitch is double rb && a.Meshes && b.Meshes && SameMeshKind(a, b)
+                        && (!a.Inner || rb < ra) && (!b.Inner || ra < rb))
                     {
                         var d = a.Centre.DistanceTo(b.Centre);
                         var need = MeshDistance(ra, a.Inner, rb, b.Inner);
@@ -333,6 +356,12 @@ namespace InventaSketch.Core
                             list.Add(new Pair(LinkKind.Mesh, ids[i], ids[j], pa));
                             continue;
                         }
+                    }
+                    if (a.Mounts.Count > 0 && b.Mounts.Count > 0 &&
+                        a.Mounts.FirstOrDefault(m => b.Mounts.Any(n => MountContact(m, n))) is { } mount)
+                    {
+                        if (j > i) list.Add(new Pair(LinkKind.Mounted, ids[i], ids[j], mount.P));
+                        continue;
                     }
                     // a's hub on b's axis: b carries a.
                     var hub = a.Hubs.Where(h => b.Axes.Any(x => Geo.ClosestOnSegment(h, x.A, x.B).Point.DistanceTo(h) <= 0.3)).Select(h => (Vec2?)h).FirstOrDefault();
@@ -383,6 +412,7 @@ namespace InventaSketch.Core
                 {
                     case LinkKind.Mesh: Link(mesh, p.A, p.B); Link(mesh, p.B, p.A); break;
                     case LinkKind.Carried: Link(carried, p.A, p.B); Link(carrier, p.B, p.A); break;
+                    case LinkKind.Mounted: break; // the moving face and its direction are handled by FollowMounts
                     case LinkKind.Spanned: break; // see Spans
                     default: Link(bonded, p.A, p.B); Link(bonded, p.B, p.A); break;
                 }
@@ -568,6 +598,23 @@ namespace InventaSketch.Core
                 var a1 = Now(id);
                 var moved = a1.Centre - a0.Centre;
 
+                // A side-view mesh permits a change in shaft spacing, but no axial slide of one gear.
+                // Only an explicit common translation of both gears can move their mesh plane.
+                if (a1.Axis is { } axis && moved.Length > Eps)
+                {
+                    foreach (var partner in Of(mesh, id))
+                    {
+                        if (f0[partner].Axis is null) continue;
+                        var relative = moved - (Now(partner).Centre - f0[partner].Centre);
+                        var slide = relative.Dot(axis);
+                        if (Math.Abs(slide) <= Eps) continue;
+                        Translate(id, axis * -slide);
+                        a1 = Now(id);
+                        moved = a1.Centre - a0.Centre;
+                        break;
+                    }
+                }
+
                 foreach (var partner in Of(mesh, id))
                 {
                     if (visited.Contains(partner) || a0.Pitch is not double r0 || a1.Pitch is not double r1) continue;
@@ -634,6 +681,13 @@ namespace InventaSketch.Core
                         var hub = f0[child].Hubs.FirstOrDefault(h => f0[id].Axes.Any(x => Geo.ClosestOnSegment(h, x.A, x.B).Point.DistanceTo(h) <= 0.3));
                         var (u, v) = before0.ToBox(hub);
                         var target = after1.BoxPoint(u, v);
+                        foreach (var pin in a0.SlidingPins)
+                        {
+                            if (Geo.ClosestOnSegment(hub, pin.Value.A, pin.Value.B).Point.DistanceTo(hub) > 0.3
+                                || !a1.SlidingPins.TryGetValue(pin.Key, out var newPin)) continue;
+                            target = Geo.ClosestOnSegment(hub, newPin.A, newPin.B).Point;
+                            break;
+                        }
                         RigidMove(child, target - hub, target, turned, withMesh: false);
                     }
                 }

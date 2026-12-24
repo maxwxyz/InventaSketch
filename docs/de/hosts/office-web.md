@@ -74,6 +74,7 @@ Editorzustand und sind je ein Rückgängig-Schritt (kein Schritt, wenn sich nich
 | `trace` | `id`, `index` (Standard: letzter Punkt), `max` (Schritte, Standard 72) | `{ points, closed }`: Bahn des Gliedpunkts, während die Kurbel der Kette dreht; leer, außer die Kette hat F = 1 |
 | `drawGhosts` | `id` (ein Glied), `max` (Standard 4) | Zustand; gestrichelte graue Kopien der Kette über den Kurbelbereich, gruppiert |
 | `couplingPreview` | `ids`, `dx`/`dy` oder `sx`/`sy`/`pivotX`/`pivotY` | `{ ids, svg }`: Nachbarn, die die Kopplung verschieben oder skalieren würde, als SVG in Seiten-mm (`svg` leer, wenn nichts folgt); nichts wird geändert |
+| `lockedSlideAxis` | `ids` | `{ axis }`: Einheitsrichtung, in der ein einzelnes Zahnrad im Eingriff in der Seitenansicht nicht gleiten kann; ohne `axis`, wenn es kann |
 | `buildPorts` | `id` | `[{ id, kind, x, y, dx, dy, stretch, medium }]`: freie Bauanschlüsse in Seiten-mm mit der Richtung nach außen; `stretch` bei Wellenenden; `medium` bei Anschlüssen (`Connect`) und freien Leitungsenden (`LineEnd`) |
 | `buildItems`, `buildPlace`, `buildStretch` | `id`, `key` (Anschluss-ID), `lang`, `max`; `itemId`; `x`, `y` | Bibliothekselemente, die am Anschluss andocken (`fits` true); Zustand mit dem angedockten Teil ausgewählt; Zustand mit verschobenem Wellenende |
 | `motionInfo` | `id` | `{ kind: "gear", x, y, coupled }` (dreht um seine Mitte mit seinem Getriebezug), `{ kind: "linkage", dof }` (Glied einer selbst gebauten Kette mit F >= 1) oder `{ kind: "none" }` |
@@ -209,6 +210,11 @@ Folie behalten.
   `replaceItem`). An die Leiste wird keine Vorschaureihe mehr angehängt.
 - **Kopplung:** Verschieben, Skalieren und Parameteränderungen halten Zahnräder im Eingriff und Räder auf ihren Wellen
   (Engine `Coupling`); mit gedrückter Alt-Taste beim Loslassen wird frei bearbeitet (`couple: false`, `Session.couple`).
+  Ein Zahnrad im Eingriff gleitet in der Seitenansicht beim Ziehen nicht entlang seiner Achse (`lockedSlideAxis`); mit
+  Alt oder offenem Schloss gleitet es.
+- **Unterbrochenes Ziehen:** Geht das Loslassen verloren (Zeiger abgebrochen, Erfassung verloren, Fenster verlassen),
+  wird das Ziehen verworfen und die gespeicherte Zeichnung wiederhergestellt. Nur der primäre Zeiger zeichnet und zieht,
+  ein zweiter Finger stört also nicht.
 - **Verankern** (Einstellungen, standardmäßig an, wie der Menüband-Schalter des COM-Add-ins): Ein auf ein Fangziel
   gezogenes Linienende hängt daran und folgt, wenn das Ziel verschoben wird. Aus: Das Ende rastet ein, bleibt aber stehen.
 - **Kreismenü „Beschriftung ▸“** für Linien, Pfeile, Maße und Hinweislinien: Einträge aus den Typparametern
@@ -383,10 +389,10 @@ Reine Regeln in `src/ui/handlelogic.ts` (Tests `test/handlelogic.test.ts`); die 
   umkreisen) setzt `resolveHandles` um die festen Rahmengriffe, Punkt-Rauten, Dreiecke und Wertegriffe. Elemente unter
   24 px und Abschnitte unter 28 px bekommen keine Eckpunkte und Abzweig-Griffe.
 - **Schloss-Plaketten** (nur bei eingeschaltetem „Andocken“, wie der COM-Schalter): jede Stelle, an der das Element ein
-  anderes berührt und ihm folgt (kämmende Zahnräder, ein Teil auf einer Welle, konzentrische Teile, Riemen, angedockte
-  Linienenden; Engine `links`), zeigt einen kleinen Punkt auf dem Berührpunkt und daneben eine Schloss-Plakette –
-  geschlossen: gekoppelt, offen und heller: gelöst; blau mit Führungslinie unter dem Zeiger, der Tooltip sagt, was es ist
-  und was ein Klick tut. Ein Klick löst oder koppelt (`toggleLink`, ein Rückgängig-Schritt).
+  anderes berührt und ihm folgt (kämmende Zahnräder, ein Teil auf einer Welle, konzentrische Teile, Riemen, montierte
+  Werkzeuge, angedockte Linienenden; Engine `links`), zeigt einen kleinen Punkt auf dem Berührpunkt und daneben eine
+  Schloss-Plakette – geschlossen: gekoppelt, offen und heller: gelöst; blau mit Führungslinie unter dem Zeiger, der
+  Tooltip sagt, was es ist und was ein Klick tut. Ein Klick löst oder koppelt (`toggleLink`, ein Rückgängig-Schritt).
 - **Eckpunkte und Abzweig-Griffe** an Leitungen, Rohren, Straßen und Polylinien (`polylineHandles`): ein Klick auf den
   hohlen Punkt fügt eine Ecke dort ein, wo der Punkt gezeichnet ist, Ziehen knickt die Linie dort in einem Zug (gefangen
   und angedockt; `insertCorner`, ein Rückgängig-Schritt, Abzweige bleiben angedockt). Ein Doppelklick auf eine Ecke

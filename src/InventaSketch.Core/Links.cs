@@ -17,6 +17,8 @@ namespace InventaSketch.Core
         Attached,
         /// <summary>Belt or chain <see cref="Link.A"/> running over pulley or sprocket <see cref="Link.B"/> (<see cref="ObjectType.SpansHubs"/>).</summary>
         Spanned,
+        /// <summary>Two mating mounting faces, such as a robot flange and its tool.</summary>
+        Mounted,
     }
 
     /// <summary>
@@ -150,6 +152,7 @@ namespace InventaSketch.Core
                 LinkKind.Mesh => (de ? "Eingriff mit " : "Meshes with ") + other,
                 LinkKind.Carried when self == link.A => (de ? "Trägt " : "Carries ") + other,
                 LinkKind.Carried => (de ? "Sitzt auf " : "Sits on ") + other,
+                LinkKind.Mounted => (de ? "Montiert an " : "Mounted to ") + other,
                 LinkKind.Bonded => (de ? "Fest mit " : "Fixed to ") + other,
                 LinkKind.Spanned when self == link.A => (de ? "Läuft über " : "Runs over ") + other,
                 LinkKind.Spanned => other + (de ? " läuft hierüber" : " runs over this"),

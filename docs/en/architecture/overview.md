@@ -116,7 +116,9 @@ call it through `EditorSession.Apply` (engine, `couple: false` for free edits) o
 diagrams: `QuickAdd` adds a connected copy on a side (`ObjectType.ChainConnector`), `Replace` swaps the element and
 keeps its connectors. Line branches attach to rails of other lines (`Attachments.For`). `Links` lists where objects
 touch and follow each other (mechanical pairs and docked line ends) for lock markers and releases or couples a pair
-(`SketchObject.Released`, pruned by `Coupling` once the pair no longer touches). `Fitting.Place` puts an inserted part
+(`SketchObject.Released`, pruned by `Coupling` once the pair no longer touches). Mating directed mounts are a pair of
+their own (`LinkKind.Mounted`). In side views a mesh fixes the axial position (`Coupling.LockedSlideAxis`), and an axis
+marked `Anchor.SlidingSupport` (carrier pins) may slide under the part it carries. `Fitting.Place` puts an inserted part
 where it fits the selection (on the shaft, in mesh, through the hub); with a preference point (`toward`, where the user
 clicked) a meshing gear goes in that direction (any angle; across the axis in side views; free sides as fallback) and a
 part on a shaft to the axis position nearest the point, off the hubs already there. `Fitting.PlaceNear` gives hosts the
