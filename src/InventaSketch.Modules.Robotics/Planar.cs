@@ -29,7 +29,7 @@ namespace InventaSketch.Modules.Robotics
 
         public PlanarArmType(int links) : base(links == 2 ? Id2 : Id3,
             links == 2 ? new I18nText("Planar arm (2 joints, 2R)", "Planarer Arm (2 Gelenke, 2R)") : new I18nText("Planar arm (3 joints, 3R)", "Planarer Arm (3 Gelenke, 3R)"),
-            38, false,
+            38, links == 2 ? new Size2(40.1, 40.4) : new Size2(40.3, 40.4), links == 2 ? new Size2(40.1, 11.7) : new Size2(40.3, 11.8), false,
             "planar arm", "planar robot", "2r", "3r", "two-link", "three-link", "serial arm", "forward kinematics", "inverse kinematics",
             "planarer arm", "ebener roboter", "zweigelenkarm", "dreigelenkarm", "vorwärtskinematik", "rückwärtskinematik", "inverse kinematik")
         {

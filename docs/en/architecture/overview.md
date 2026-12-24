@@ -30,7 +30,7 @@ See [ADR-0002](../../adr/0002-csharp-engine.md).
 |---|---|---|
 | Geometry & primitives | `InventaSketch.Core` (`Geometry.cs`, `Drawing.cs`, `Hatching.cs`) | vectors, matrices, paths, styles, arrowheads, hatching |
 | Document model | `InventaSketch.Core` (`Model.cs`) | `SketchDocument`, pages, objects, attachments, references |
-| Module contract & registry | `InventaSketch.Core` (`Modules.cs`) | `IModule`, `ObjectType`, views, params, anchors, actions, library |
+| Module contract & registry | `InventaSketch.Core` (`Modules.cs`) | `IModule`, `ObjectType`, views, params, anchors, actions, library; `Registry.Register` checks a whole module before it takes it over |
 | Edits & history | `InventaSketch.Core` (`Editing.cs`) | pure `doc → doc` edits, undo/redo |
 | Snapping | `InventaSketch.Core` (`Snapping.cs`) | semantic, point, alignment and grid snapping with guides |
 | Rendering | `InventaSketch.Core` (`SvgRenderer.cs`) | SVG export (colour/monochrome), thumbnails |

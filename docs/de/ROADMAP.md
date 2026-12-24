@@ -745,9 +745,15 @@ Differentials, Getriebe bewegen, das Differential in den Drehzahlen des Getriebe
   ([Einzelheiten](hosts/office-web.md#vorschaubilder-bei-bedarf-24122026)). Gebaute Entwicklerseite in Edge ohne Fenster
   und ohne GPU, auf einem durch andere Programme ausgelasteten Rechner: vorher nach 91 s bedienbar, jetzt nach 13–14 s
   (derselbe Lauf). Das Szenario `review-sidebar` prüft die Zeichnungen in der Seitenleiste von PowerPoint.
-- **Offen, Startzeit im Web:** Übrig ist vor allem der erste Aufruf von `createSession` in WebAssembly (6–11 s; jeder
-  weitere dauert 1–2 ms). Klären, was dabei einmalig aufgebaut wird, und das verkürzen. Den Start in PowerPoint im Web
-  messen.
+- **Erster Engine-Aufruf (24.12.2026, erledigt):** Der Aufbau der Module dauerte in WebAssembly 11,1 s, davon 8,9 s in der
+  Robotik-Bibliothek: Jeder Roboterarm berechnete seine Standardgröße, indem er seine Bewegung durchlief, und das für jede
+  Variante erneut. Die Größen sind jetzt fest hinterlegt, ein Test rechnet sie nach. Die Registry liest jedes Modul einmal,
+  statt für jedes Modul alle vorherigen erneut anzumelden. Alle Module zusammen brauchen jetzt 2,1 s; die Weboberfläche ist
+  nach 7,5 s statt 11,3 s bedienbar (derselbe Lauf). Das PowerPoint-Add-in baut seine Module mit demselben Code auf.
+- **Offen, Startzeit im Web:** Übrig sind rund 3 s für den ersten Aufruf, 0,6 s für den Katalog und 1,7 s für die rund
+  1.800 Listeneinträge der Bibliothek (nur die sichtbaren anlegen). Den Start in PowerPoint im Web messen.
+- **Offen, Roboter im Web:** Derselbe Bewegungsdurchlauf läuft bei jedem Zeichnen eines Roboterarms (`RobotArmType.Frame`,
+  0,1–0,5 s je Aufruf in WebAssembly). Schneller berechnen oder das Ergebnis behalten, solange sich nur die Stellung ändert.
 
 ### Bibliotheksrunde vom 26.11.2026 (Lückenanalyse: Elemente, Verbindungen, Logik, Kombinationen)
 

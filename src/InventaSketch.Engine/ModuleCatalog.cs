@@ -49,10 +49,6 @@ namespace InventaSketch.Engine
             {
                 try
                 {
-                    // Validate first so a failing module leaves the registry untouched.
-                    var probe = new Registry();
-                    foreach (var existing in registry.Modules) probe.Register(existing);
-                    probe.Register(m);
                     registry.Register(m);
                 }
                 catch (Exception ex)

@@ -23,7 +23,7 @@ namespace InventaSketch.Modules.Robotics
         public const string TypeId = "robot.arm.articulated";
 
         public ArticulatedArmType() : base(TypeId, new I18nText("Articulated robot (6-axis)", "Knickarmroboter (6-achsig)"),
-            45, false,
+            45, new Size2(44.3, 47.9), new Size2(44.2, 16.6), false,
             "robot", "industrial robot", "articulated", "6-axis", "six axis", "arm", "roboter", "industrieroboter", "knickarm", "knickarmroboter", "6-achs", "sechsachs", "gelenkarm")
         { }
 
@@ -198,7 +198,7 @@ namespace InventaSketch.Modules.Robotics
     internal sealed class CobotType : RobotArmType
     {
         public CobotType() : base("robot.arm.cobot", new I18nText("Collaborative robot (cobot)", "Kollaborativer Roboter (Cobot)"),
-            42, false,
+            42, new Size2(44.7, 39.3), new Size2(44.7, 16.4), false,
             "cobot", "collaborative", "human robot collaboration", "hrc", "arm", "kollaborativ", "mensch-roboter-kollaboration", "mrk", "leichtbauroboter", "roboter")
         { }
 
@@ -339,7 +339,7 @@ namespace InventaSketch.Modules.Robotics
     internal sealed class ScaraType : RobotArmType
     {
         public ScaraType() : base("robot.arm.scara", new I18nText("SCARA robot", "SCARA-Roboter"),
-            44, true,
+            44, new Size2(46.8, 43.3), new Size2(46.8, 39.1), true,
             "scara", "horizontal articulated", "assembly robot", "pick and place", "roboter", "horizontal-knickarm", "montageroboter", "schwenkarm")
         { }
 
@@ -457,7 +457,7 @@ namespace InventaSketch.Modules.Robotics
     internal sealed class DeltaType : RobotArmType
     {
         public DeltaType() : base("robot.arm.delta", new I18nText("Delta robot (parallel)", "Delta-Roboter (Parallelkinematik)"),
-            40, false,
+            40, new Size2(41.2, 42.6), new Size2(41.1, 34), false,
             "delta", "parallel", "parallel kinematics", "picker", "pick and place", "parallelkinematik", "deltaroboter", "picker", "roboter")
         { }
 
@@ -624,7 +624,7 @@ namespace InventaSketch.Modules.Robotics
     internal sealed class GantryType : RobotArmType
     {
         public GantryType() : base("robot.arm.gantry", new I18nText("Cartesian / gantry robot", "Linear- / Portalroboter"),
-            50, false,
+            50, new Size2(45.8, 53.2), new Size2(45.5, 34.3), false,
             "cartesian", "gantry", "linear robot", "xyz", "portal", "linearroboter", "portalroboter", "kartesisch", "flächenportal", "roboter")
         { }
 

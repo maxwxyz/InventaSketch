@@ -216,6 +216,47 @@ namespace InventaSketch.Core.Tests
             return (r, doc, box, line);
         }
 
+        [Theory]
+        [InlineData("test.box", "other.new")] // a type another module already has
+        [InlineData("other.type", "other.missing")] // a library item of an unknown type
+        public void ModuleThatDoesNotFitLeavesTheRegistryAsItWas(string typeId, string itemType)
+        {
+            var r = new Registry().Register(new TestModule());
+            var box = r.Type("test.box");
+            var types = r.Types.Count();
+            var bad = new MisfitModule(typeId, itemType);
+            Assert.Throws<InvalidOperationException>(() => r.Register(bad));
+            Assert.Single(r.Modules);
+            Assert.Equal(types, r.Types.Count());
+            Assert.Same(box, r.Type("test.box"));
+            Assert.Null(r.Type("other.type"));
+            Assert.Null(bad.Added.Owner);
+            Assert.Equal(new[] { "test.box", "test.wheel" }, r.AllItems.Select(i => i.Id));
+            Assert.Null(r.Item("other.item"));
+            Assert.Single(r.Categories);
+        }
+
+        private sealed class MisfitModule : IModule
+        {
+            private readonly string _itemType;
+            public MisfitModule(string typeId, string itemType) => (Added, _itemType) = (new Shape(typeId), itemType);
+            public ObjectType Added { get; }
+            public string Id => "other";
+            public I18nText Name => new("Other");
+            public string Version => "1.0";
+            public IEnumerable<ObjectType> Types => new ObjectType[] { new Shape("other.new"), Added };
+            public IEnumerable<LibraryCategory> Categories => new[] { new LibraryCategory("other", new I18nText("Other"), "other") };
+            public IEnumerable<LibraryItem> Library => new[] { new LibraryItem("other.item", _itemType, new I18nText("Item"), "other") };
+
+            private sealed class Shape : ObjectType
+            {
+                public Shape(string id) => Id = id;
+                public override string Id { get; }
+                public override I18nText Name => new("Shape");
+                public override IReadOnlyList<Primitive> Render(SketchObject o, RenderContext ctx) => Array.Empty<Primitive>();
+            }
+        }
+
         [Fact]
         public void AttachedPointFollowsMovedObject()
         {

@@ -58,32 +58,22 @@ namespace InventaSketch.Modules.Robotics
         private readonly string _id;
         private readonly I18nText _name;
         private readonly string[] _keywords;
-        private readonly Lazy<IReadOnlyList<ViewDef>> _views;
+        private readonly IReadOnlyList<ViewDef> _views;
         private readonly double _design;
         private readonly bool _topFirst;
 
-        /// <param name="design">Larger side (mm) of the default box in the first view; the other view keeps the same scale.</param>
-        protected RobotArmType(string id, I18nText name, double design, bool topFirst, params string[] keywords)
+        /// <param name="design">Larger side (mm) of the default robot in the first view; the other view keeps the same scale.</param>
+        /// <param name="side">Default box of the side view as <see cref="FittedSize"/> computes it (checked by a test). It is
+        /// written down because computing it sweeps the robot through its motion, which took seconds at every start in
+        /// WebAssembly.</param>
+        /// <param name="top">Default box of the top view, likewise.</param>
+        protected RobotArmType(string id, I18nText name, double design, Size2 side, Size2 top, bool topFirst, params string[] keywords)
         {
             _id = id; _name = name; _keywords = keywords; _design = design; _topFirst = topFirst;
-            _views = new Lazy<IReadOnlyList<ViewDef>>(BuildViews);
+            var s = RoboViews.SideView with { Size = side };
+            var t = RoboViews.TopView with { Size = top };
+            _views = topFirst ? new[] { t, s } : new[] { s, t };
         }
-
-        /// <summary>View sizes: the default robot fitted tightly, the first view <c>design</c> mm on its larger side.</summary>
-        private IReadOnlyList<ViewDef> BuildViews()
-        {
-            var first = _topFirst ? RoboViews.Top : RoboViews.Side;
-            var m1 = DefaultModel(first, null);
-            _scale = _design / Math.Max(m1.W, m1.H);
-            var s = RoboViews.SideView with { Size = SizeOf(_topFirst ? DefaultModel(RoboViews.Side, null) : m1) };
-            var t = RoboViews.TopView with { Size = SizeOf(_topFirst ? m1 : DefaultModel(RoboViews.Top, null)) };
-            return _topFirst ? new[] { t, s } : new[] { s, t };
-        }
-
-        /// <summary>Page mm per model mm of the default boxes.</summary>
-        private double _scale;
-
-        private Size2 SizeOf(Rect m) => new(Math.Round(m.W * _scale / (1 - 2 * ArmScene.Margin), 1), Math.Round(m.H * _scale / (1 - 2 * ArmScene.Margin), 1));
 
         /// <summary>Model rectangle of the default robot in a view, with optional parameter overrides.</summary>
         private Rect DefaultModel(string view, IReadOnlyDictionary<string, ParamValue>? ps)
@@ -95,19 +85,24 @@ namespace InventaSketch.Modules.Robotics
             return ModelRect(o, view, Pose(o, q), q);
         }
 
-        /// <summary>Box size of a library preset at the scale of the default boxes (e.g. with the envelope shown).</summary>
-        public Size2 PresetSize(string view, IReadOnlyDictionary<string, ParamValue>? ps)
+        /// <summary>
+        /// Box that fits the default robot tightly, with optional parameter overrides (e.g. the envelope shown), at the scale
+        /// of the default boxes. Slow (it sweeps the motion): the sizes of the views and library presets are written down.
+        /// </summary>
+        internal Size2 FittedSize(string view, IReadOnlyDictionary<string, ParamValue>? ps)
         {
-            _ = _views.Value;
-            return SizeOf(DefaultModel(view, ps));
+            var first = DefaultModel(_topFirst ? RoboViews.Top : RoboViews.Side, null);
+            var scale = _design / Math.Max(first.W, first.H) / (1 - 2 * ArmScene.Margin);
+            var m = DefaultModel(view, ps);
+            return new Size2(Math.Round(m.W * scale, 1), Math.Round(m.H * scale, 1));
         }
 
         public override string Id => _id;
         public override I18nText Name => _name;
         public override string Category => RoboCategories.Robots;
         public override IReadOnlyList<string> Keywords => _keywords;
-        public override IReadOnlyList<ViewDef> Views => _views.Value;
-        public override Size2 DefaultSize => _views.Value[0].Size!;
+        public override IReadOnlyList<ViewDef> Views => _views;
+        public override Size2 DefaultSize => _views[0].Size!;
         public override bool PreferUniformScale => true;
         public override IReadOnlyList<string> Companions => new[]
         {

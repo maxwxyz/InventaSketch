@@ -1184,6 +1184,7 @@ namespace InventaSketch.Core
         private readonly List<IModule> _modules = new();
         private readonly List<LibraryCategory> _categories = new();
         private readonly List<LibraryItem> _all = new();
+        private readonly Dictionary<string, LibraryItem> _itemsById = new(StringComparer.Ordinal);
         private List<LibraryItem> _library = new();
         private List<LibraryCategory> _visibleCategories = new();
 
@@ -1196,17 +1197,17 @@ namespace InventaSketch.Core
         public IReadOnlyList<LibraryItem> AllItems => _all;
         public IEnumerable<ObjectType> Types => _types.Values;
 
+        /// <summary>Adds a module. A module that does not fit throws and leaves the registry as it was.</summary>
         public Registry Register(IModule module)
         {
             if (_modules.Any(m => m.Id == module.Id)) throw new InvalidOperationException($"Module '{module.Id}' is already registered.");
+            var types = new Dictionary<string, ObjectType>(StringComparer.Ordinal);
             foreach (var t in module.Types)
             {
-                if (_types.ContainsKey(t.Id)) throw new InvalidOperationException($"Object type '{t.Id}' is already registered.");
-                _types[t.Id] = t;
-                t.Owner = this;
+                if (_types.ContainsKey(t.Id) || types.ContainsKey(t.Id)) throw new InvalidOperationException($"Object type '{t.Id}' is already registered.");
+                types[t.Id] = t;
             }
-            _modules.Add(module);
-            _categories.AddRange(module.Categories);
+            var categories = module.Categories.ToList();
             // Within a category the items of one type stand together (an element, its views and presets side by side), in
             // the order in which each type first appears; the module decides that order (most used first).
             var items = module.Library.ToList();
@@ -1217,16 +1218,31 @@ namespace InventaSketch.Core
                 if (!catFirst.ContainsKey(items[i].Category)) catFirst[items[i].Category] = i;
                 if (!typeFirst.ContainsKey((items[i].Category, items[i].TypeId))) typeFirst[(items[i].Category, items[i].TypeId)] = i;
             }
-            foreach (var item in items.Select((it, i) => (it, i)).OrderBy(x => catFirst[x.it.Category]).ThenBy(x => typeFirst[(x.it.Category, x.it.TypeId)]).ThenBy(x => x.i).Select(x => x.it))
+            var ordered = items.Select((it, i) => (it, i)).OrderBy(x => catFirst[x.it.Category]).ThenBy(x => typeFirst[(x.it.Category, x.it.TypeId)]).ThenBy(x => x.i).Select(x => x.it).ToList();
+            foreach (var item in ordered)
+                if (!_types.ContainsKey(item.TypeId) && !types.ContainsKey(item.TypeId)) throw new InvalidOperationException($"Library item '{item.Id}' references unknown type '{item.TypeId}'.");
+
+            // The module fits: take it over.
+            _modules.Add(module);
+            foreach (var t in types.Values)
             {
-                if (!_types.ContainsKey(item.TypeId)) throw new InvalidOperationException($"Library item '{item.Id}' references unknown type '{item.TypeId}'.");
-                _all.Add(item);
+                _types[t.Id] = t;
+                t.Owner = this;
             }
+            _categories.AddRange(categories);
+            _all.AddRange(ordered);
+            foreach (var item in ordered)
+                if (!_itemsById.ContainsKey(item.Id)) _itemsById[item.Id] = item;
             // Items with a registered alternative leave the offered library (also items of modules registered earlier).
-            var ids = new HashSet<string>(_all.Select(i => i.Id), StringComparer.Ordinal);
-            _library = _all.Where(i => i.Alternative is null || !ids.Contains(i.Alternative)).ToList();
-            var hidden = new HashSet<string>(_all.Except(_library).Select(i => i.Category), StringComparer.Ordinal);
-            _visibleCategories = _categories.Where(c => !hidden.Contains(c.Id) || _library.Any(i => i.Category == c.Id)).ToList();
+            var library = new List<LibraryItem>(_all.Count);
+            var hidden = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var item in _all)
+            {
+                if (item.Alternative is null || !_itemsById.ContainsKey(item.Alternative)) library.Add(item);
+                else hidden.Add(item.Category);
+            }
+            _library = library;
+            _visibleCategories = _categories.Where(c => !hidden.Contains(c.Id) || library.Any(i => i.Category == c.Id)).ToList();
             return this;
         }
 
@@ -1235,7 +1251,7 @@ namespace InventaSketch.Core
         public ObjectType TypeOf(SketchObject o) => Type(o.Type) ?? throw new KeyNotFoundException($"Unknown object type '{o.Type}'.");
 
         /// <summary>The item with this id, also one left out of <see cref="Library"/> in favour of an alternative.</summary>
-        public LibraryItem? Item(string id) => _all.FirstOrDefault(i => i.Id == id);
+        public LibraryItem? Item(string id) => _itemsById.TryGetValue(id, out var item) ? item : null;
 
         /// <summary>
         /// The object with parameter <paramref name="key"/> set to <paramref name="value"/> (null removes it), passed through

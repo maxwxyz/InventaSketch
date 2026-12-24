@@ -60,11 +60,13 @@ namespace InventaSketch.Modules.Robotics
                 {
                     View = v,
                     Params = ps,
-                    Size = t is RobotArmType arm && v is not null ? arm.PresetSize(v, ps)
-                        : t.Geometry == GeometryKind.Box ? (t.Views.FirstOrDefault(x => x.Id == v)?.Size ?? t.DefaultSize) : null,
+                    Size = t.Geometry == GeometryKind.Box ? (t.Views.FirstOrDefault(x => x.Id == v)?.Size ?? t.DefaultSize) : null,
                     Keywords = kw,
                 });
             }
+
+            // Box of the item added last, where it differs from its view's (robots with their envelope: RobotArmType.FittedSize).
+            void Sized(double w, double h) => list[list.Count - 1] = list[list.Count - 1] with { Size = new Size2(w, h) };
 
             // Robots in their second view and with envelope / schematic presets.
             // (The planar arms move in the plane of the side view: no top-view preset.)
@@ -76,12 +78,15 @@ namespace InventaSketch.Modules.Robotics
             }
             Add("robot.arm.articulated.envelope", ArticulatedArmType.TypeId, "Articulated robot with reach envelope", "Knickarmroboter mit Arbeitsraum", RoboViews.Side,
                 P(("envelope", true)), "reach", "envelope", "working range", "arbeitsraum", "reichweite");
+            Sized(81.6, 71.1);
             Add("robot.arm.articulated.top.envelope", ArticulatedArmType.TypeId, "Articulated robot with reach circle (top view)", "Knickarmroboter mit Reichweitenkreis (Draufsicht)", RoboViews.Top,
                 P(("envelope", true)), "reach", "circle", "reichweite", "arbeitsraum");
+            Sized(93, 93.7);
             Add("robot.arm.articulated.schematic", ArticulatedArmType.TypeId, "Articulated robot (kinematic schematic)", "Knickarmroboter (kinematisches Schema)", RoboViews.Side,
                 P(("style", "schematic"), ("labels", true)), "schematic", "kinematic", "schema", "kinematik");
             Add("robot.arm.scara.envelope", "robot.arm.scara", "SCARA robot with working range", "SCARA-Roboter mit Arbeitsraum", RoboViews.Top,
                 P(("envelope", true)), "reach", "working range", "arbeitsraum");
+            Sized(60.2, 63.1);
             Add("robot.arm.cobot.schematic", "robot.arm.cobot", "Cobot (kinematic schematic)", "Cobot (kinematisches Schema)", RoboViews.Side,
                 P(("style", "schematic"), ("labels", true)), "schematic", "schema");
             Add("robot.arm.planar2r.schematic", PlanarArmType.Id2, "Planar arm 2R (kinematic schematic)", "Planarer Arm 2R (kinematisches Schema)", RoboViews.Side,
@@ -90,6 +95,7 @@ namespace InventaSketch.Modules.Robotics
                 P(("style", "schematic"), ("labels", true)), "schematic", "three-link", "schema", "dreigelenk");
             Add("robot.arm.planar2r.envelope", PlanarArmType.Id2, "Planar arm 2R with working range", "Planarer Arm 2R mit Arbeitsraum", RoboViews.Side,
                 P(("style", "schematic"), ("envelope", true)), "reach", "working range", "workspace", "arbeitsraum", "reichweite");
+            Sized(75.7, 75.7);
 
             // Gripper and tool variants.
             Add("robot.gripper.parallel.closed", "robot.gripper.parallel", "Parallel gripper (closed)", "Parallelgreifer (geschlossen)", ps: P(("open", 0.0)), kw: new[] { "closed", "geschlossen" });
@@ -101,7 +107,7 @@ namespace InventaSketch.Modules.Robotics
             Add("robot.reach.envelope.track", "robot.reach.envelope", "Reach envelope along a linear axis (top view)", "Arbeitsraum entlang einer Linearachse (Draufsicht)", RoboViews.Top,
                 P(("travel", 2000.0)), "linear axis", "7th axis", "track", "linearachse", "7. achse", "verfahrweg");
             // Wider box for the swept range (default reach ≈ 1.5 m on both sides of a 2 m travel).
-            list[list.Count - 1] = list[list.Count - 1] with { Size = new Size2(66, 40) };
+            Sized(66, 40);
 
             // Cell variants.
             Add("robot.cell.workpiece.cylinder", "robot.cell.workpiece", "Workpiece (cylinder)", "Werkstück (Zylinder)", ps: P(("shape", "cylinder")), kw: new[] { "cylinder", "round", "zylinder", "rund" });

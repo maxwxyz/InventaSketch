@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using InventaSketch.Core;
 using Xunit;
@@ -213,6 +214,28 @@ namespace InventaSketch.Modules.Robotics.Tests
             Assert.Equal(800, top.H, 6);
             var side = Rect.FromPoints(t.Envelope(o, RoboViews.Side, t.Q(o))!.Fill);
             Assert.Equal(500, side.H, 6);
+        }
+
+        /// <summary>
+        /// The arms' box sizes are written down (computing them slowed every start in the browser). After a change of an
+        /// arm's geometry the message shows the new values.
+        /// </summary>
+        [Fact]
+        public void WrittenDownArmSizesFitTheRobots()
+        {
+            var r = Fx.Reg();
+            var wrong = new List<string>();
+            void Check(string what, Size2? written, Size2 fitted)
+            {
+                if (written != fitted) wrong.Add(FormattableString.Invariant($"{what}: {written?.W} x {written?.H}, fits {fitted.W} x {fitted.H}"));
+            }
+            var arms = r.Types.OfType<RobotArmType>().ToList();
+            Assert.Equal(7, arms.Count);
+            foreach (var arm in arms)
+                foreach (var v in arm.Views) Check(arm.Id + " " + v.Id, v.Size, arm.FittedSize(v.Id, null));
+            foreach (var item in r.AllItems)
+                if (r.Type(item.TypeId) is RobotArmType arm) Check(item.Id, item.Size, arm.FittedSize(item.View!, item.Params));
+            Assert.True(wrong.Count == 0, string.Join(Environment.NewLine, wrong));
         }
 
         [Fact]

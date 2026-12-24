@@ -53,6 +53,39 @@ namespace InventaSketch.Engine.Tests
         }
 
         [Fact]
+        public void EveryModuleIsReadOnceAndItsTypesBelongToTheResult()
+        {
+            // Registration decides how long the first engine call takes in WebAssembly.
+            var modules = Enumerable.Range(0, 5).Select(i => new CountingModule("m" + i)).ToList();
+            var errors = new List<string>();
+            var registry = ModuleCatalog.Create(modules, errors);
+            Assert.Empty(errors);
+            Assert.All(modules, m => Assert.Equal((1, 1), (m.TypeReads, m.LibraryReads)));
+            Assert.All(modules, m => Assert.Same(registry, registry.Type(m.Id + ".box")!.Owner));
+        }
+
+        private sealed class CountingModule : IModule
+        {
+            public CountingModule(string id) => Id = id;
+            public int TypeReads { get; private set; }
+            public int LibraryReads { get; private set; }
+            public string Id { get; }
+            public I18nText Name => new(Id);
+            public string Version => "1.0";
+            public IEnumerable<ObjectType> Types { get { TypeReads++; return new ObjectType[] { new Box(Id + ".box") }; } }
+            public IEnumerable<LibraryCategory> Categories => new[] { new LibraryCategory(Id, new I18nText(Id), Id) };
+            public IEnumerable<LibraryItem> Library { get { LibraryReads++; return new[] { new LibraryItem(Id + ".box", Id + ".box", new I18nText("Box"), Id) }; } }
+
+            private sealed class Box : ObjectType
+            {
+                public Box(string id) => Id = id;
+                public override string Id { get; }
+                public override I18nText Name => new("Box");
+                public override IReadOnlyList<Primitive> Render(SketchObject o, RenderContext ctx) => Array.Empty<Primitive>();
+            }
+        }
+
+        [Fact]
         public void VersionListsMethods()
         {
             var api = NewApi();

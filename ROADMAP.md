@@ -672,8 +672,15 @@ differential in the gear train speeds, planet pairs (Ravigneaux set, 2026-11-24/
   start but only those near the visible part of the list ([details](docs/en/hosts/office-web.md#thumbnails-on-demand-2026-12-24)).
   Built dev page in headless Edge without a GPU, on a computer busy with other programs: usable after 91 s before and
   after 13–14 s now (same run). The scenario `review-sidebar` checks the drawings in the PowerPoint sidebar.
-- **Open, web start time:** most of what remains is the first `createSession` call in WebAssembly (6–11 s; every further
-  one takes 1–2 ms). Find out what it sets up once and shorten it. Measure the start in PowerPoint on the web.
+- **First engine call (2026-12-24, done):** building the modules took 11.1 s in WebAssembly, 8.9 s of it in the robotics
+  library: every robot arm computed its default box by sweeping its motion, again for each preset. The sizes are now
+  written down and a test recomputes them. The registry reads each module once instead of registering all earlier ones
+  again for every module. All modules together take 2.1 s now; the web UI is usable after 7.5 s instead of 11.3 s (same
+  run). The PowerPoint add-in builds its modules with the same code.
+- **Open, web start time:** the remaining start is about 3 s for the first call, 0.6 s for the catalog and 1.7 s for the
+  roughly 1,800 list entries of the library (create only the visible ones). Measure the start in PowerPoint on the web.
+- **Open, robots in the web:** the same sweep runs for every drawing of a robot arm (`RobotArmType.Frame`, 0.1–0.5 s per
+  call in WebAssembly). Compute it faster or keep the result while only the pose changes.
 
 ### Library round of 2026-11-26 (gap analysis: elements, connections, logic, combinations)
 
