@@ -50,9 +50,15 @@ function Wait-Page([string]$Description, [string]$Condition) {
     } 110)
 }
 function Library-Ready {
+    Wait-Page 'the first entries of the current WebView library' 'Boolean(document.querySelector(''button.isk-lib-item[data-item]''))'
+}
+# The list creates its entries only near the visible part; the search brings the resistor there.
+function Search-Resistor {
+    $search = '(() => { const f = document.querySelector(''.isk-search''); f.value = ''resistor''; f.dispatchEvent(new Event(''input'')); })()'
+    if (-not $addin.SidebarScript($search)) { throw 'The visible WebView did not accept the search.' }
     Wait-Page 'the resistor button in the current WebView library' 'Boolean(document.querySelector(''button[data-item="elec.resistor"]''))'
 }
-# Thumbnails are drawn on demand: every visible entry has its image, most of the library has none yet.
+# Entries and thumbnails come on demand: every visible entry has its image, most of the library has no entry yet.
 $thumbnailsShown = @'
 (() => {
   const grid = document.querySelector('.isk-lib-grid');
@@ -60,7 +66,7 @@ $thumbnailsShown = @'
   const view = grid.getBoundingClientRect(), entries = [...grid.querySelectorAll('.isk-lib-item')];
   const visible = entries.filter((e) => { const r = e.getBoundingClientRect(); return r.bottom > view.top && r.top < view.bottom; });
   return visible.length > 0 && visible.every((e) => e.querySelector('img').naturalWidth > 0)
-    && grid.querySelectorAll('img[src]').length < entries.length / 2;
+    && entries.length < Number(entries[0].getAttribute('aria-setsize')) / 2;
 })()
 '@
 function Post-Editor($command) {
@@ -86,7 +92,7 @@ $windowA.Activate()
 $stateA = Ready-Editor $deckA
 Library-Ready
 Wait-Page 'the drawings of the visible library entries' $thumbnailsShown
-Assert-Isk $S $true 'the visible library entries show their drawings, the others are not loaded yet'
+Assert-Isk $S $true 'the visible library entries show their drawings, most others are not created yet'
 $old = $stateA.context
 $beforeA1 = $firstA.Shapes.Count
 $beforeA2 = $secondA.Shapes.Count
@@ -108,6 +114,7 @@ $returnB = Ready-Editor $deckB
 Assert-Isk $S ($returnB.pane -eq $stateB.pane -and $returnB.context -ne $stateB.context) 'B resumes its original pane with a fresh command context'
 $tokenB = $returnB.context
 Library-Ready
+Search-Resistor
 
 # Click the real library button to exercise the TypeScript COM bridge included in the installed App bundle.
 $beforeB = $firstB.Shapes.Count
