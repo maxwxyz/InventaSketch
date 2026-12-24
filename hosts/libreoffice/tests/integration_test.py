@@ -11,7 +11,7 @@ soffice):
 3. Export the slide as PNG for visual review; Draw and Calc: insert one item each.
    UI/UX and on-canvas rounds: library search and insert, fitting parts, build, turn, arrange, explode; the
    canvas job attaches to a new view, snapping after a native move (command snapMove) meshes a gear, coupled parts
-   follow a moved shaft, a resize does not snap.
+   follow a moved shaft, a resize does not snap; locks and mesh plane (gears, planet carrier, robot and gripper).
 4. Optional (``--from-powerpoint <file.pptx>``): a presentation saved by the PowerPoint COM add-in (units with the
    ``ISK_MODEL_<id>`` document mirror) is recognised and editable; the edited file is saved as
    ``<out>/from-powerpoint-edited.pptx`` for the reverse check in PowerPoint.
@@ -27,6 +27,8 @@ Exit code 0 = passed; results in <out>/integration.json, slide PNG in <out>/impr
 """
 
 import argparse
+import base64
+import gzip
 import json
 import os
 import shutil
@@ -899,6 +901,102 @@ def canvas_phase(office, out, logs):
     office.close(doc)
 
 
+def set_released(shape, partner):
+    """Opens the lock between two units in the stored model, as "release" in PowerPoint saves it (LibreOffice shows no
+    lock badges)."""
+    while shape.getShapeType() == "com.sun.star.drawing.GroupShape":
+        shape = shape.getByIndex(0)
+    attributes = shape.UserDefinedAttributes
+    value = attributes.getByName(ATTR_MODEL)
+    model = json.loads(gzip.decompress(base64.b64decode(value.Value[len("isk1:"):])).decode("utf-8"))
+    for o in model["objects"].values():
+        o["released"] = [partner]
+    value.Value = "isk1:" + base64.b64encode(gzip.compress(json.dumps(model).encode("utf-8"))).decode("ascii")
+    attributes.replaceByName(ATTR_MODEL, value)
+    shape.UserDefinedAttributes = attributes
+
+
+def locks_phase(office, out, logs):
+    """Locks and mesh plane: units moved natively and released (the command the mouse release runs) follow the engine's
+    rules. A gear in mesh keeps its mesh plane, across the axis both gears change; Alt or an open lock lets it slide; a
+    planet carrier slides on its pins; a robot and its gripper move together."""
+    from com.sun.star.awt import Point
+    doc = office.new("simpress")
+    page = doc.getDrawPages().getByIndex(0)
+
+    def added(command):
+        known = set(units_of(page))
+        office.run(doc, command)
+        found = list(new_units(page, known))
+        if len(found) != 1:
+            raise RuntimeError("%s: %d new units" % (command, len(found)))
+        return found[0]
+
+    def pair(item, port, partner, x, y):
+        first = added("insert?item=%s&x=%s&y=%s" % (item, x, y))
+        select_shapes(office, doc, [units_of(page)[first]])
+        return first, added("build?port=%s&item=%s" % (port, partner))
+
+    def drag(name, dx, dy, command="snapMove"):
+        """Moves the unit natively, runs the command; returns the units' (centre x, y, width, height) in mm."""
+        shape = units_of(page)[name]
+        shape.Position = Point(shape.Position.X + int(round(dx * 100)), shape.Position.Y + int(round(dy * 100)))
+        select_shapes(office, doc, [shape])
+        office.run(doc, command)
+        return state()
+
+    def state():
+        return {n: centre_mm(s) + (s.Size.Width / 100.0, s.Size.Height / 100.0) for n, s in units_of(page).items()}
+
+    def near(a, b, tolerance=0.1):
+        return all(abs(p - q) <= tolerance for p, q in zip(a, b))
+
+    def text(values):
+        return " / ".join("%.2f,%.2f %.2fx%.2f" % v for v in values)
+
+    upper, lower = pair("mech.spur.stick", "mesh.down", "mech.spur.stick", 60, 40)
+    before = state()
+    spacing = before[lower][1] - before[upper][1]
+    check("locks.mesh.built", spacing > 5 and abs(before[lower][0] - before[upper][0]) < 0.1, text(before.values()))
+    now = drag(lower, 6, 0)
+    check("locks.mesh.noAxialSlide", near(now[lower], before[lower]) and near(now[upper], before[upper]),
+          text((now[upper], now[lower])))
+    now = drag(lower, 6, 6)
+    ratio = (now[lower][1] - now[upper][1]) / spacing
+    check("locks.mesh.radialScalesBoth", ratio > 1.1 and near(now[upper][:2], before[upper][:2])
+          and abs(now[lower][0] - before[lower][0]) < 0.1
+          and all(abs(now[n][3] / before[n][3] - ratio) < 0.03 for n in (upper, lower)),
+          "spacing x %.3f: %s" % (ratio, text((now[upper], now[lower]))))
+    export_png(office, doc, page, os.path.join(out, "locks-mesh.png"))
+    # Alt: canvas.py leaves the native move alone, the next command takes it over without coupling.
+    before = now
+    now = drag(lower, 6, 0, "redraw")
+    check("locks.mesh.altSlides", near(now[lower], (before[lower][0] + 6,) + before[lower][1:]) and near(now[upper], before[upper]),
+          text((now[upper], now[lower])))
+
+    upper, lower = pair("mech.spur.stick", "mesh.down", "mech.spur.stick", 120, 40)
+    for a, b in ((upper, lower), (lower, upper)):
+        set_released(units_of(page)[a], b.split(":")[2])
+    before = state()
+    now = drag(lower, 12, 0)
+    check("locks.mesh.openLockSlides", now[lower][0] - before[lower][0] > 6 and near(now[upper], before[upper])
+          and abs(now[lower][3] - before[lower][3]) < 0.1, text((before[lower], now[lower])))
+
+    carrier, planet = pair("mech.carrier.stick", "pin0", "mech.spur.stick", 200, 100)
+    before = state()
+    now = drag(carrier, 4, 0)
+    check("locks.carrier.slidesOnPin", now[carrier][0] - before[carrier][0] > 1 and near(now[planet], before[planet]),
+          text((before[carrier], now[carrier], before[planet], now[planet])))
+
+    robot, gripper = pair("robot.arm.articulated", "mount.flange", "robot.gripper.parallel", 60, 115)
+    before = state()
+    now = drag(robot, 14, 3)
+    moved = [tuple(now[n][i] - before[n][i] for i in (0, 1)) for n in (robot, gripper)]
+    check("locks.mount.gripperFollows", moved[0][0] > 10 and near(moved[0], moved[1]), "robot %.2f/%.2f, gripper %.2f/%.2f" % (moved[0] + moved[1]))
+    export_png(office, doc, page, os.path.join(out, "locks.png"))
+    office.close(doc)
+
+
 def menu_of(office, doc, logs):
     """The context menu of the selection as the extension builds it (command ``menu``, JSON in the log)."""
     before = len(log_lines(logs, "menu-json: "))
@@ -1404,11 +1502,12 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--from-powerpoint", help="a .pptx saved by the PowerPoint COM add-in (exchange check)")
-    ap.add_argument("--only", choices=["share", "concept", "drawing", "powerpoint"],
+    ap.add_argument("--only", choices=["locks", "share", "concept", "drawing", "powerpoint"],
                     help="run only this phase (drawing: colour by medium, legend, names across slides, muted checks, "
                          "preferred units, calculation sheet; share: clean slides, export, chart from picture; "
                          "concept: choices, "
-                         "the eight places, values, calculator, code import, select connected, insert here, glow)")
+                         "the eight places, values, calculator, code import, select connected, insert here, glow; "
+                         "locks: mesh plane, open lock, planet carrier, mounted gripper)")
     args = ap.parse_args()
     if args.only == "powerpoint" and not args.from_powerpoint:
         ap.error("--only powerpoint requires --from-powerpoint")
@@ -1434,6 +1533,8 @@ def main():
             compatibility_phase(office, logs)
             compare_phase(office, out, logs)
             import_phase(office, out, logs)
+        if args.only in (None, "locks"):
+            locks_phase(office, out, logs)
         if args.only in (None, "share"):
             share_phase(office, out, logs)
         if args.only in (None, "concept"):
