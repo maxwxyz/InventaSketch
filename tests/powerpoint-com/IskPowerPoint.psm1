@@ -11,6 +11,12 @@ if (-not ('IskTest.Native' -as [type])) {
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr hwnd, out uint processId);
+public struct POINT { public int X; public int Y; }
+[DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT point);
+[DllImport("user32.dll")] public static extern System.IntPtr WindowFromPoint(POINT point);
+[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindowEx(System.IntPtr parent, System.IntPtr after, string className, string title);
+[DllImport("user32.dll")] public static extern bool SetWindowPos(System.IntPtr hwnd, System.IntPtr after, int x, int y, int w, int h, uint flags);
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, System.UIntPtr extra);
 [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, System.UIntPtr extra);
 '@
@@ -232,10 +238,41 @@ function Move-IskMouse {
     [IskTest.Native]::mouse_event(0x8001, $nx, $ny, 0, [UIntPtr]::Zero) # MOVE | ABSOLUTE
 }
 
+# Raises the PowerPoint windows above windows that are set to stay on top, in their present order, the active one last.
+# Only the scenario's own PowerPoint can be running (Start-IskSession); windows of other programs are not touched.
+function Show-IskPowerPoint {
+    $frames = @(); $h = [IntPtr]::Zero
+    while (($h = [IskTest.Native]::FindWindowEx([IntPtr]::Zero, $h, 'PPTFrameClass', [NullString]::Value)) -ne [IntPtr]::Zero) { $frames = @($h) + $frames }
+    $active = [IskTest.Native]::GetForegroundWindow()
+    foreach ($frame in @($frames | Where-Object { $_ -ne $active }) + @($frames | Where-Object { $_ -eq $active })) {
+        [void][IskTest.Native]::SetWindowPos($frame, [IntPtr](-1), 0, 0, 0, 0, 0x0013) # TOPMOST, NOSIZE | NOMOVE | NOACTIVATE
+    }
+}
+
+function Get-IskProcessAt {
+    param($Point)
+    $id = [uint32]0
+    [void][IskTest.Native]::GetWindowThreadProcessId([IskTest.Native]::WindowFromPoint($Point), [ref]$id)
+    (Get-Process -Id $id -ErrorAction SilentlyContinue).ProcessName
+}
+
+# Real mouse input goes to whatever lies under the pointer: stop before another program's window gets it.
+function Assert-IskPointer {
+    param([double]$X, [double]$Y)
+    $at = New-Object 'IskTest.Native+POINT'
+    [void][IskTest.Native]::GetCursorPos([ref]$at)
+    if ([Math]::Abs($at.X - $X) -gt 3 -or [Math]::Abs($at.Y - $Y) -gt 3) { throw "The pointer is at $($at.X),$($at.Y) instead of $([int]$X),$([int]$Y): someone else moves the mouse; no button pressed" }
+    $own = 'POWERPNT', 'msedgewebview2'
+    $name = Get-IskProcessAt $at
+    if ($name -notin $own) { Show-IskPowerPoint; Start-Sleep -Milliseconds 400; $name = Get-IskProcessAt $at }
+    if ($name -notin $own) { throw "A window of '$name' covers PowerPoint at $($at.X),$($at.Y); no button pressed" }
+}
+
 function Invoke-IskClick {
     param([double]$X, [double]$Y, [int]$WaitMs = 1500)
     Move-IskMouse ($X - 30) ($Y + 30); Start-Sleep -Milliseconds 300
     Move-IskMouse $X $Y; Start-Sleep -Milliseconds 500
+    Assert-IskPointer $X $Y
     [IskTest.Native]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 100
     [IskTest.Native]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds $WaitMs
 }
@@ -248,6 +285,7 @@ function Invoke-IskDrag {
     param([double[]]$From, [double[]]$To, [scriptblock]$Path, [int]$Steps = 14, [scriptblock]$BeforeRelease, [int]$WaitMs = 4000)
     Move-IskMouse ($From[0] + 25) ($From[1] + 25); Start-Sleep -Milliseconds 300
     Move-IskMouse $From[0] $From[1]; Start-Sleep -Milliseconds 500
+    Assert-IskPointer $From[0] $From[1]
     [IskTest.Native]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 150
     for ($i = 1; $i -le $Steps; $i++) {
         $t = $i / $Steps

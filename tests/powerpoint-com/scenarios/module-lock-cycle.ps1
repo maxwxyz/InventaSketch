@@ -19,7 +19,13 @@ function Select-Unit($name) {
 }
 function Toggle-Contact($name) {
     Select-Unit $name
-    if ($addin.Handles() -notmatch 'lock:\d+@(-?\d+),(-?\d+)') { throw "No lock badge on $name" }
+    # The badge comes with the redraw after the selection; on a busy computer that takes longer than the pause above.
+    $wait = [Diagnostics.Stopwatch]::StartNew()
+    while (($handles = $addin.Handles()) -notmatch 'lock:\d+@(-?\d+),(-?\d+)') {
+        if ($wait.Elapsed.TotalSeconds -gt 10) { throw "No lock badge on $name within 10 s; handles: $handles" }
+        Start-Sleep -Milliseconds 100
+    }
+    if ($wait.ElapsedMilliseconds -gt 300) { Write-Host "  lock badge on $name after another $($wait.ElapsedMilliseconds) ms" }
     Invoke-IskClick ([int]$Matches[1]) ([int]$Matches[2]) 700
 }
 function Distance($a,$b) { [math]::Sqrt(($a.x-$b.x)*($a.x-$b.x)+($a.y-$b.y)*($a.y-$b.y)) }

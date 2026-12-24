@@ -13,7 +13,7 @@ Screenshots go to `local-resources/powerpoint-tests/` (git-ignored). Details: [d
 
 | File | Purpose |
 | --- | --- |
-| `IskPowerPoint.psm1` | session start/stop (never touches a running PowerPoint), mouse, screenshots, model reading, checks |
+| `IskPowerPoint.psm1` | session start/stop (never touches a running PowerPoint), mouse (no click or drag starts where another program's window covers PowerPoint), screenshots, model reading, checks |
 | `Invoke-IskScenarios.ps1` | runs the scenarios, one fresh PowerPoint each, prints a summary |
 | `scenarios/*.ps1` | one scenario per file; first line `# Scenario: …` describes it |
 
