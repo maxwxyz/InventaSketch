@@ -1946,7 +1946,7 @@ export class App {
       return;
     }
     this.pending = toggle && this.pending?.id === item.id ? undefined : item;
-    this.library.renderItems();
+    this.library.markPending();
     this.setStatus(this.pending ? t("lib.placing", item.name) : "");
     this.stage.el.focus({ preventScroll: true });
     const p = this.stage.lastPointerPage();
@@ -1958,7 +1958,7 @@ export class App {
     if (!this.pending) return;
     this.pending = undefined;
     this.stage.clearGhost();
-    this.library.renderItems();
+    this.library.markPending();
     this.setStatus("");
   }
 

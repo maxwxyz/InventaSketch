@@ -33,7 +33,8 @@ Editorzustand und sind je ein Rückgängig-Schritt (kein Schritt, wenn sich nich
 | `saveDocument` | `indented` | `{ json }` |
 | `setPage` | `pageWidth`, `pageHeight`, `lang` | Zustand |
 | `state` | `includeSvg` (Standard true) | Zustand |
-| `catalog` | `lang` | Kategorien und Bibliothekselemente mit Vorschaubildern |
+| `catalog` | `lang`, `thumbnails` (Standard true) | Kategorien und Bibliothekselemente; mit `thumbnails: false` ohne Zeichnungen |
+| `thumbnail` | `itemId`, `lang` | `{ svg }`: die Zeichnung eines Bibliothekselements |
 | `insert` | `itemId`, `x`, `y`, `snap`, `tolerance` | Zustand (neues Objekt ausgewählt) |
 | `move`, `scale`, `resize`, `rotate`, `flip` | `dx`/`dy`; `pivotX`/`pivotY`, `sx`/`sy`; `id`, `w`, `h`, `x`, `y`; `degrees`; `horizontal` | Zustand |
 | `duplicate`, `delete`, `group`, `ungroup`, `reorder` | `ids`, `dx`/`dy`, `to` (front, back, forward, backward) | Zustand |
@@ -293,6 +294,14 @@ Die Bibliothek der Seitenleiste ordnet getippte Suchen mit der Engine-Suche `sea
 ue/ss, zuletzt Verwendetes zuerst, Namen mit dem Suchwort am Anfang vor Stichworttreffern) wie das Einfügefeld; die
 Kategorie-Chips und Favoriten filtern weiterhin (`rankedItems` in `src/ui/library.ts`).
 
+### Vorschaubilder bei Bedarf (24.12.2026)
+
+Die Bibliothek holt ihre Elemente ohne Zeichnungen (`catalog` mit `thumbnails: false`). Die Zeichnung eines Eintrags
+erstellt die Engine (`thumbnail`) erst, wenn der Eintrag bis auf 150 px an den sichtbaren Teil der Liste herankommt; erst
+dann wird sie als Bild gesetzt (`ThumbnailLoader` in `src/ui/library.ts`), je Element und Sprache einmal. Browser ohne
+`IntersectionObserver` laden alle auf einmal. Die Auswahl eines Elements markiert es nur; die Liste wird nicht neu
+aufgebaut.
+
 ## Interaktionskonzept (2026-11-25, gleichwertig zum COM-Add-in)
 
 Folgt [interaction-ux.md](../design/interaction-ux.md) (Abschnitte 4–6a) und
@@ -497,7 +506,7 @@ PowerPoint geprüft**.
 ```powershell
 cd hosts/office-web
 npm ci
-npm test            # vitest (Manifest, Bibliotheksfilter, Kreismenü-Plätze und -Layout, Umbruch, Skalieren, UI/UX-Runde, Bau-„+“-Regeln, Leisten- und Auswahlregeln, Griff-Anordnung)
+npm test            # vitest (Manifest, Bibliotheksfilter, Vorschaubilder bei Bedarf, Kreismenü-Plätze und -Layout, Umbruch, Skalieren, UI/UX-Runde, Bau-„+“-Regeln, Leisten- und Auswahlregeln, Griff-Anordnung)
 npm run build       # Engine-Publish + Icons + Typprüfung + Vite-Build + Manifest -> dist/
 npm run dev         # Dev-Server auf Port 3000 (https, wenn office-addin-dev-certs installiert sind)
 ```

@@ -93,6 +93,20 @@ namespace InventaSketch.Engine.Tests
         }
 
         [Fact]
+        public void CatalogWithoutThumbnailsHasTheSameItemsAndThumbnailDrawsOne()
+        {
+            var api = NewApi();
+            var full = Call(api, "catalog", new { lang = "de" }).GetProperty("items").EnumerateArray().ToList();
+            var bare = Call(api, "catalog", new { lang = "de", thumbnails = false }).GetProperty("items").EnumerateArray().ToList();
+            Assert.Equal(full.Select(i => i.GetProperty("id").GetString()), bare.Select(i => i.GetProperty("id").GetString()));
+            Assert.All(bare, i => Assert.Equal("", i.GetProperty("thumbnail").GetString()));
+            Assert.All(full, i => Assert.Equal(i.GetProperty("thumbnail").GetString(),
+                Call(api, "thumbnail", new { lang = "de", itemId = i.GetProperty("id").GetString() }).GetProperty("svg").GetString()));
+            using var unknown = JsonDocument.Parse(api.Call("thumbnail", "{\"itemId\":\"nope\"}"));
+            Assert.False(unknown.RootElement.GetProperty("ok").GetBoolean());
+        }
+
+        [Fact]
         public void InsertCreatesSelectedObjectAtPosition()
         {
             var (api, s) = NewSession();

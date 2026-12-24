@@ -740,10 +740,14 @@ Differentials, Getriebe bewegen, das Differential in den Drehzahlen des Getriebe
   radiales Ziehen, Alt, Rückgängig, offenes Schloss, verlorener Fensterfokus).
 - **Offen:** LibreOffice wendet dieselbe Regel über die Engine nach dem Ziehen an, dort noch nicht ausgeführt; PowerPoint
   im Browser gehört zur [Release-Abnahme](#release-abnahme-für-01).
-- **Startzeit im Web:** Die Bibliothek baut ihre rund 1.800 SVG-Vorschaubilder alle auf einmal auf. In Edge ohne Fenster
-  und ohne GPU war die Entwicklerseite dadurch nach dem Start der Engine noch 10 s bis über eine Minute beschäftigt; ohne
-  die Bilder war sie nach 8–10 s bedienbar. In der Seitenleiste und in PowerPoint im Web messen und Vorschaubilder dann
-  erst laden, wenn sie ins Bild rollen.
+- **Startzeit im Web (24.12.2026, erledigt):** Die Bibliothek zeichnet und lädt beim Start nicht mehr alle rund 1.800
+  Vorschaubilder, sondern nur die nahe am sichtbaren Teil der Liste
+  ([Einzelheiten](hosts/office-web.md#vorschaubilder-bei-bedarf-24122026)). Gebaute Entwicklerseite in Edge ohne Fenster
+  und ohne GPU, auf einem durch andere Programme ausgelasteten Rechner: vorher nach 91 s bedienbar, jetzt nach 13–14 s
+  (derselbe Lauf). Das Szenario `review-sidebar` prüft die Zeichnungen in der Seitenleiste von PowerPoint.
+- **Offen, Startzeit im Web:** Übrig ist vor allem der erste Aufruf von `createSession` in WebAssembly (6–11 s; jeder
+  weitere dauert 1–2 ms). Klären, was dabei einmalig aufgebaut wird, und das verkürzen. Den Start in PowerPoint im Web
+  messen.
 
 ### Bibliotheksrunde vom 26.11.2026 (Lückenanalyse: Elemente, Verbindungen, Logik, Kombinationen)
 

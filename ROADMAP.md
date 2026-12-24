@@ -668,10 +668,12 @@ differential in the gear train speeds, planet pairs (Ravigneaux set, 2026-11-24/
   undo, open lock, lost window focus).
 - **Open:** LibreOffice applies the same rule through the engine after a drag, not run there yet; PowerPoint in a browser
   is part of the [release acceptance](#release-acceptance-for-01).
-- **Web start time:** the library builds all of its roughly 1,800 SVG thumbnails at once. In headless Edge without a GPU
-  this kept the dev page busy for 10 s to more than a minute after the engine was ready; without the images it was usable
-  after 8–10 s. Measure it in the sidebar and in PowerPoint on the web, then load thumbnails only when they scroll
-  into view.
+- **Web start time (2026-12-24, done):** the library no longer draws and loads all of its roughly 1,800 thumbnails at the
+  start but only those near the visible part of the list ([details](docs/en/hosts/office-web.md#thumbnails-on-demand-2026-12-24)).
+  Built dev page in headless Edge without a GPU, on a computer busy with other programs: usable after 91 s before and
+  after 13–14 s now (same run). The scenario `review-sidebar` checks the drawings in the PowerPoint sidebar.
+- **Open, web start time:** most of what remains is the first `createSession` call in WebAssembly (6–11 s; every further
+  one takes 1–2 ms). Find out what it sets up once and shorten it. Measure the start in PowerPoint on the web.
 
 ### Library round of 2026-11-26 (gap analysis: elements, connections, logic, combinations)
 

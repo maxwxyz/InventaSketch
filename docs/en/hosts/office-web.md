@@ -31,7 +31,8 @@ undo step each (no step when nothing changes).
 | `saveDocument` | `indented` | `{ json }` |
 | `setPage` | `pageWidth`, `pageHeight`, `lang` | state |
 | `state` | `includeSvg` (default true) | state |
-| `catalog` | `lang` | categories and library items with thumbnails |
+| `catalog` | `lang`, `thumbnails` (default true) | categories and library items; with `thumbnails: false` without drawings |
+| `thumbnail` | `itemId`, `lang` | `{ svg }`: the drawing of one library item |
 | `insert` | `itemId`, `x`, `y`, `snap`, `tolerance` | state (new object selected) |
 | `move`, `scale`, `resize`, `rotate`, `flip` | `dx`/`dy`; `pivotX`/`pivotY`, `sx`/`sy`; `id`, `w`, `h`, `x`, `y`; `degrees`; `horizontal` | state |
 | `duplicate`, `delete`, `group`, `ungroup`, `reorder` | `ids`, `dx`/`dy`, `to` (front, back, forward, backward) | state |
@@ -274,6 +275,13 @@ The sidebar library ranks typed queries with the engine's `search` (both languag
 items first, names starting with the query before keyword hits) like the insert box; the category chips and favourites
 still filter (`rankedItems` in `src/ui/library.ts`).
 
+### Thumbnails on demand (2026-12-24)
+
+The library asks for its items without drawings (`catalog` with `thumbnails: false`). An entry's drawing is made by the
+engine (`thumbnail`) and set as an image only when the entry comes within 150 px of the visible part of the list
+(`ThumbnailLoader` in `src/ui/library.ts`), once per item and language. Browsers without `IntersectionObserver` load all
+of them at once. Choosing an item only marks it; the list is not built again.
+
 ## Interaction concept (2026-11-25, parity with the COM add-in)
 
 Follows [interaction-ux.md](../design/interaction-ux.md) (sections 4–6a) and
@@ -460,7 +468,7 @@ browser or in PowerPoint**.
 ```powershell
 cd hosts/office-web
 npm ci
-npm test            # vitest (manifest, library filter, pie places and layout, label wrapping, resize, UI/UX round, build "+" rules, bar and choice rules, handle layout)
+npm test            # vitest (manifest, library filter, thumbnails on demand, pie places and layout, label wrapping, resize, UI/UX round, build "+" rules, bar and choice rules, handle layout)
 npm run build       # engine publish + icons + typecheck + vite build + manifest -> dist/
 npm run dev         # dev server on port 3000 (https if office-addin-dev-certs are installed)
 ```

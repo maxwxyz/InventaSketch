@@ -36,11 +36,11 @@ function Wait-Reply([int]$Request) {
         if ($status.request -eq $Request) { $status }
     } 70
 }
-function Library-Ready {
+function Wait-Page([string]$Description, [string]$Condition) {
     # Only retry this read-only DOM probe. Every mutating WebView command is sent exactly once.
-    [void](Wait-Review 'the resistor button in the current WebView library' {
+    [void](Wait-Review $Description {
         $previous = (Editor-State).script.Id
-        if (-not $addin.SidebarScript('Boolean(document.querySelector(''button[data-item="elec.resistor"]''))')) { return }
+        if (-not $addin.SidebarScript($Condition)) { return }
         $run = Wait-Review 'completion of the read-only library probe on the WebView UI thread' {
             $latest = (Editor-State).script
             if ($latest.Id -gt $previous -and $latest.Completed) { $latest }
@@ -49,6 +49,20 @@ function Library-Ready {
         $run.BooleanResult
     } 110)
 }
+function Library-Ready {
+    Wait-Page 'the resistor button in the current WebView library' 'Boolean(document.querySelector(''button[data-item="elec.resistor"]''))'
+}
+# Thumbnails are drawn on demand: every visible entry has its image, most of the library has none yet.
+$thumbnailsShown = @'
+(() => {
+  const grid = document.querySelector('.isk-lib-grid');
+  if (!grid) return false;
+  const view = grid.getBoundingClientRect(), entries = [...grid.querySelectorAll('.isk-lib-item')];
+  const visible = entries.filter((e) => { const r = e.getBoundingClientRect(); return r.bottom > view.top && r.top < view.bottom; });
+  return visible.length > 0 && visible.every((e) => e.querySelector('img').naturalWidth > 0)
+    && grid.querySelectorAll('img[src]').length < entries.length / 2;
+})()
+'@
 function Post-Editor($command) {
     $json = $command | ConvertTo-Json -Compress
     if (-not $addin.SidebarScript("chrome.webview.postMessage($json)")) { throw 'The visible WebView did not accept the script.' }
@@ -71,6 +85,8 @@ $windowA.Activate()
 [void](Wait-Review 'the first active presentation' { $S.App.ActivePresentation.Name -eq $deckA.Name })
 $stateA = Ready-Editor $deckA
 Library-Ready
+Wait-Page 'the drawings of the visible library entries' $thumbnailsShown
+Assert-Isk $S $true 'the visible library entries show their drawings, the others are not loaded yet'
 $old = $stateA.context
 $beforeA1 = $firstA.Shapes.Count
 $beforeA2 = $secondA.Shapes.Count

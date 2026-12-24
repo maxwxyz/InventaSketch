@@ -43,8 +43,44 @@ export function filterItems(catalog: Catalog, query: string, category: string, f
   });
 }
 
+/**
+ * Draws and sets a thumbnail only when its entry comes near the visible part of the list. The engine draws each one, and
+ * the browser loads every SVG image as a document of its own; doing that for the whole library at once blocks the page.
+ */
+export class ThumbnailLoader {
+  private readonly waiting = new Map<Element, () => void>();
+  private readonly observer?: IntersectionObserver;
+
+  constructor(root: Element) {
+    if (typeof IntersectionObserver === "undefined") return;
+    this.observer = new IntersectionObserver((entries) => {
+      for (const e of entries) if (e.isIntersecting) this.show(e.target);
+    }, { root, rootMargin: "150px 0px" });
+  }
+
+  /** `entry` is observed because an image without a source has no size. */
+  add(entry: Element, img: HTMLImageElement, svg: () => string): void {
+    this.waiting.set(entry, () => { img.src = svgDataUrl(svg()); });
+    if (this.observer) this.observer.observe(entry);
+    else this.show(entry);
+  }
+
+  /** Forgets all entries (the list is built again). */
+  clear(): void {
+    this.observer?.disconnect();
+    this.waiting.clear();
+  }
+
+  private show(entry: Element): void {
+    this.waiting.get(entry)?.();
+    this.waiting.delete(entry);
+    this.observer?.unobserve(entry);
+  }
+}
+
 export class Library {
   readonly el: HTMLElement;
+  private readonly thumbnails: ThumbnailLoader;
   private readonly grid: HTMLDivElement;
   private readonly chips: HTMLDivElement;
   private readonly search: HTMLInputElement;
@@ -62,6 +98,7 @@ export class Library {
     });
     this.chips = h("div", { class: "isk-chips", role: "tablist", "aria-label": t("lib.categories") });
     this.grid = h("div", { class: "isk-lib-grid", role: "listbox", "aria-label": t("lib.title") });
+    this.thumbnails = new ThumbnailLoader(this.grid);
     this.el = h("section", { class: "isk-library", "aria-label": t("lib.title") },
       h("div", { class: "isk-search-row", html: icon("search", 16) }, this.search), this.chips, this.grid);
   }
@@ -87,6 +124,12 @@ export class Library {
     );
   }
 
+  /** Marks the item waiting to be placed; the list stays as it is (a rebuild would also swallow double clicks). */
+  markPending(): void {
+    const id = this.host.pendingId();
+    for (const b of this.grid.querySelectorAll<HTMLElement>(".isk-lib-item")) b.classList.toggle("is-pending", b.dataset.item === id);
+  }
+
   renderItems(): void {
     const favs = this.host.favourites();
     const query = this.search.value.trim();
@@ -100,16 +143,18 @@ export class Library {
     }
     const items = ranked ? rankedItems(this.catalog, ranked, this.category, favs) : filterItems(this.catalog, this.search.value, this.category, favs);
     const pending = this.host.pendingId();
+    this.thumbnails.clear();
     this.grid.replaceChildren(
       ...items.map((item) => {
         const fav = favs.includes(item.id);
         const star = h("span", { class: `isk-star ${fav ? "is-on" : ""}`, role: "button", tabindex: "-1", title: fav ? t("lib.unfavourite") : t("lib.favourite"), html: icon("star", 14) });
         star.addEventListener("click", (e) => { e.stopPropagation(); this.host.toggleFavourite(item.id); this.renderItems(); });
-        const img = h("img", { src: svgDataUrl(item.thumbnail), alt: "", draggable: "false" });
+        const img = h("img", { alt: "", draggable: "false" });
         const b = h("button", {
           class: `isk-lib-item ${pending === item.id ? "is-pending" : ""}`, type: "button", role: "option", draggable: "true",
           title: `${item.name} – ${t("lib.hint")}`, "aria-label": item.name, "data-item": item.id,
         }, h("span", { class: "isk-thumb" }, img), h("span", { class: "isk-lib-name" }, item.name), star);
+        this.thumbnails.add(b, img, () => item.thumbnail);
         b.addEventListener("click", () => this.host.startInsert(item));
         b.addEventListener("dblclick", () => this.host.insertNow(item));
         b.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); this.host.insertNow(item); } });

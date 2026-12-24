@@ -18,7 +18,7 @@ namespace InventaSketch.Engine
     {
         private static readonly Lazy<EngineApi> LazyDefault = new(() => new EngineApi(ModuleCatalog.CreateDefault()));
         private readonly Dictionary<string, Func<EngineRequest, object?>> _methods;
-        private readonly Dictionary<Lang, Catalog> _catalogs = new();
+        private readonly Dictionary<(Lang, bool), Catalog> _catalogs = new();
 
         public EngineApi(Registry registry)
         {
@@ -33,7 +33,9 @@ namespace InventaSketch.Engine
                 ["saveDocument"] = r => new { json = DocumentJson.Serialize(S(r).Doc, r.Indented ?? false) },
                 ["setPage"] = SetPageCore,
                 ["state"] = r => StateOf(S(r), r),
-                ["catalog"] = r => CatalogOf(Language.Detect(r.Lang)),
+                ["catalog"] = r => CatalogOf(Language.Detect(r.Lang), r.Thumbnails ?? true),
+                ["thumbnail"] = r => new { svg = Thumbnail(
+                    Registry.Item(r.ItemId ?? "") ?? throw new KeyNotFoundException($"Unknown library item '{r.ItemId}'."), Language.Detect(r.Lang)) },
                 ["insert"] = InsertCore,
                 ["importData"] = ImportDataCore,
                 ["importGeo"] = ImportGeoCore,
@@ -361,37 +363,44 @@ namespace InventaSketch.Engine
 
         // ------------------------------------------------------------------ catalog
 
-        public Catalog CatalogOf(Lang lang)
+        /// <summary>
+        /// The library in one language. Without <paramref name="thumbnails"/> the items carry no drawing; a host then asks
+        /// for each one when it shows it (<c>thumbnail</c>), which keeps the start short where the engine is interpreted.
+        /// </summary>
+        public Catalog CatalogOf(Lang lang, bool thumbnails = true)
         {
-            if (_catalogs.TryGetValue(lang, out var cached)) return cached;
+            if (_catalogs.TryGetValue((lang, thumbnails), out var cached)) return cached;
             var cat = new Catalog { Lang = lang == Lang.De ? "de" : "en" };
             foreach (var c in Registry.Categories.OrderBy(c => c.Order).ThenBy(c => c.Name.Get(lang), StringComparer.CurrentCulture))
                 cat.Categories.Add(new CatalogCategory { Id = c.Id, Name = c.Name.Get(lang), Module = c.ModuleId, Order = c.Order });
             foreach (var item in Registry.Library)
             {
                 var type = Registry.Type(item.TypeId)!;
-                string thumb;
-                try
-                {
-                    var o = Registry.Create(item, Vec2.Zero);
-                    var doc = SketchDocument.Create();
-                    doc = Edits.Add(doc, doc.Pages[0].Id, o);
-                    var prims = Registry.Render(o, new RenderContext(doc, lang));
-                    thumb = SvgRenderer.RenderPrimitives(prims, new SvgOptions { Background = null }, padding: 1.5);
-                }
-                catch (Exception ex)
-                {
-                    thumb = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><title>" + SvgRenderer.Esc(ex.Message) + "</title></svg>";
-                }
                 cat.Items.Add(new CatalogItem
                 {
                     Id = item.Id, TypeId = item.TypeId, Name = item.Name.Get(lang), Category = item.Category,
                     Keywords = item.Keywords.Concat(type.Keywords).Concat(new[] { item.Name.En, item.Name.De ?? "" }).Where(k => k.Length > 0).Distinct().ToList(),
-                    Thumbnail = thumb, Points = type.Geometry == GeometryKind.Points,
+                    Thumbnail = thumbnails ? Thumbnail(item, lang) : "", Points = type.Geometry == GeometryKind.Points,
                 });
             }
-            _catalogs[lang] = cat;
+            _catalogs[(lang, thumbnails)] = cat;
             return cat;
+        }
+
+        private string Thumbnail(LibraryItem item, Lang lang)
+        {
+            try
+            {
+                var o = Registry.Create(item, Vec2.Zero);
+                var doc = SketchDocument.Create();
+                doc = Edits.Add(doc, doc.Pages[0].Id, o);
+                var prims = Registry.Render(o, new RenderContext(doc, lang));
+                return SvgRenderer.RenderPrimitives(prims, new SvgOptions { Background = null }, padding: 1.5);
+            }
+            catch (Exception ex)
+            {
+                return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><title>" + SvgRenderer.Esc(ex.Message) + "</title></svg>";
+            }
         }
 
         // ------------------------------------------------------------------ importing data files

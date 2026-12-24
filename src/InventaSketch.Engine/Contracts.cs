@@ -16,6 +16,8 @@ namespace InventaSketch.Engine
         public List<string>? Ids { get; set; }
         public List<string>? Exclude { get; set; }
         public string? ItemId { get; set; }
+        /// <summary><c>catalog</c>: false leaves the drawings out (see <c>thumbnail</c>); default true.</summary>
+        public bool? Thumbnails { get; set; }
         public double? X { get; set; }
         public double? Y { get; set; }
         public double? W { get; set; }

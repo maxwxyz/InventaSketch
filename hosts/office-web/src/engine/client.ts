@@ -39,8 +39,17 @@ export class Engine {
     return this.call("createSession", { lang, pageWidth, pageHeight, checkThresholds });
   }
 
+  /**
+   * The library. The engine draws an item's `thumbnail` when it is first read: drawing all of them up front blocks the
+   * page for many seconds in WebAssembly.
+   */
   catalog(lang: string): Catalog {
-    return this.call("catalog", { lang });
+    const catalog = this.call<Catalog>("catalog", { lang, thumbnails: false });
+    for (const item of catalog.items) {
+      let svg: string | undefined;
+      Object.defineProperty(item, "thumbnail", { enumerable: true, get: () => (svg ??= this.call<{ svg: string }>("thumbnail", { lang, itemId: item.id }).svg) });
+    }
+    return catalog;
   }
 
   /** The offices the compatibility check (preflight) knows (`{ id, name }`, the first is the default). */
