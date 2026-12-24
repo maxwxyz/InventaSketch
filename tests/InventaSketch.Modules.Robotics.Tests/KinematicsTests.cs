@@ -286,10 +286,72 @@ namespace InventaSketch.Modules.Robotics.Tests
                             qq[mj] = a + (b - a) * rnd.NextDouble();
                             var pose = t.Pose(o, qq);
                             if (!pose.Ok) continue;
-                            foreach (var p in pose.Bodies.SelectMany(x => x.BoundPoints(v.Id)))
+                            foreach (var p in pose.Bodies.SelectMany(x => x.Outline(v.Id)))
                                 Assert.True(frame.Contains(p), $"{t.Id} [{v.Id}] point {p} outside frame {frame}");
                         }
                     }
+        }
+
+        [Fact]
+        public void BodyBoundsAreTheBoundsOfItsOutline()
+        {
+            foreach (var t in Fx.Arms(Fx.Reg()))
+                foreach (var v in t.Views)
+                {
+                    var o = t.Create(Vec2.Zero);
+                    foreach (var body in t.Pose(o, t.Q(o)).Bodies)
+                    {
+                        var extent = new Extent();
+                        body.AddTo(extent, v.Id);
+                        Rect expected = Rect.FromPoints(body.Outline(v.Id)), actual = extent.Rect;
+                        Assert.Equal(expected.X, actual.X, 9);
+                        Assert.Equal(expected.Y, actual.Y, 9);
+                        Assert.Equal(expected.W, actual.W, 9);
+                        Assert.Equal(expected.H, actual.H, 9);
+                    }
+                }
+        }
+
+        /// <summary>Sweeping the motion for every drawing, anchor and hit test made edits of robots slow in the browser.</summary>
+        [Fact]
+        public void TheMotionIsSweptOncePerParameterSet()
+        {
+            var t = new CountingArm();
+            var ctx = Fx.Ctx();
+            var o = t.Create(Vec2.Zero);
+            t.Render(o, ctx);
+            Assert.True(t.Poses > 30, t.Poses + " poses");
+            t.Poses = 0;
+            var moved = o with { Transform = new Transform(40, 30, 15), Size = new Size2(80, 60) };
+            t.Render(moved, ctx);
+            t.Anchors(moved, ctx).ToList();
+            Assert.Equal(2, t.Poses);
+
+            var turned = moved.WithParam("j1", 25);
+            Assert.NotEqual(t.ModelRect(moved, RoboViews.Side), t.ModelRect(turned, RoboViews.Side));
+            Assert.NotEqual(t.ModelRect(turned, RoboViews.Side), t.ModelRect(turned, RoboViews.Top));
+        }
+
+        /// <summary>One link turning about joint 1; joint 2 is the moved joint.</summary>
+        private sealed class CountingArm : RobotArmType
+        {
+            public CountingArm() : base("test.arm", new I18nText("Arm"), 40, new Size2(40, 40), new Size2(40, 10), false) { }
+
+            public int Poses { get; set; }
+            public override IReadOnlyList<JointDef> Joints { get; } = new[] { JL.R(1, "a", "a", 0, -90, 90), JL.R(2, "b", "b", 0, -90, 90) };
+            protected override IReadOnlyList<ParamDef> GeometryParams => Array.Empty<ParamDef>();
+            protected override string DefaultMotion => "j2";
+            public override Area2? Envelope(SketchObject o, string view, double[] q) => null;
+
+            public override ArmPose Pose(SketchObject o, double[] q)
+            {
+                Poses++;
+                var elbow = Frame3.Identity.Turn(V3.UnitY, q[0]).Move(100, 0, 0);
+                var pose = new ArmPose { Flange = elbow.Turn(V3.UnitY, q[1]).At(50, 0, 0) };
+                pose.Bodies.Add(Body3.Capsule(V3.Zero, elbow.P, 10));
+                pose.Bodies.Add(Body3.Capsule(elbow.P, pose.Flange, 5));
+                return pose;
+            }
         }
 
         [Fact]
