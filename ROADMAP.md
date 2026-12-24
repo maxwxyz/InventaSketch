@@ -666,8 +666,11 @@ differential in the gear train speeds, planet pairs (Ravigneaux set, 2026-11-24/
 - **Checked:** in Windows PowerPoint with the scenarios `side-locks`, `mount-lock-cycle` and `module-lock-cycle` (one
   element of each of 19 modules); in the web dev page with real mouse events (headless Edge: axial and radial drag, Alt,
   undo, open lock, lost window focus).
-- **Open:** LibreOffice applies the same rule through the engine after a drag, not run there yet; PowerPoint in a browser
-  is part of the [release acceptance](#release-acceptance-for-01).
+- **LibreOffice (2026-12-24, done):** `integration_test.py --only locks` passed 9 checks in LibreOffice 24.2.7.2 on Linux,
+  headless: mesh plane, both diameters following a radial move, Alt, open lock, planet carrier, mounted gripper. The
+  moves were made over UNO, not with a mouse ([details](docs/en/hosts/libreoffice.md#locks-and-mesh-plane-2026-12-24)).
+- **Open:** a drag with the mouse in a LibreOffice window; PowerPoint in a browser is part of the
+  [release acceptance](#release-acceptance-for-01).
 - **Web start time (2026-12-24, done):** the library no longer draws and loads all of its roughly 1,800 thumbnails at the
   start but only those near the visible part of the list ([details](docs/en/hosts/office-web.md#thumbnails-on-demand-2026-12-24)).
   Built dev page in headless Edge without a GPU, on a computer busy with other programs: usable after 91 s before and
@@ -677,10 +680,19 @@ differential in the gear train speeds, planet pairs (Ravigneaux set, 2026-11-24/
   written down and a test recomputes them. The registry reads each module once instead of registering all earlier ones
   again for every module. All modules together take 2.1 s now; the web UI is usable after 7.5 s instead of 11.3 s (same
   run). The PowerPoint add-in builds its modules with the same code.
-- **Open, web start time:** the remaining start is about 3 s for the first call, 0.6 s for the catalog and 1.7 s for the
-  roughly 1,800 list entries of the library (create only the visible ones). Measure the start in PowerPoint on the web.
-- **Open, robots in the web:** the same sweep runs for every drawing of a robot arm (`RobotArmType.Frame`, 0.1–0.5 s per
-  call in WebAssembly). Compute it faster or keep the result while only the pose changes.
+- **List entries of the library (2026-12-24, done):** the library creates 60 of its roughly 1,800 entries at the start and
+  the next ones while scrolling ([details](docs/en/hosts/office-web.md#thumbnails-on-demand-2026-12-24)). Building and
+  laying out the list took about 165 ms before and 7 ms now, with 421 instead of 12,530 elements in the page (built dev
+  page, headless Chromium on Linux; this computer is faster than the one of the figures above, so compare only within one
+  item). `review-sidebar` was adapted to the shorter list and has not been run in PowerPoint since.
+- **Robots in the web (2026-12-24, done):** the motion of a robot arm is swept once per set of parameters and view instead
+  of for every drawing, and the bounds of a sweep are added up without building each outline
+  ([details](docs/en/modules/robotics.md)). Dragging an articulated arm took 171–223 ms per step in WebAssembly before
+  and takes about 10 ms now, dragging a joint handle 269–339 ms before and 19–38 ms now. The engine's answers for all
+  seven arms are unchanged.
+- **Open, web start time:** the first engine call (building the modules) is now the largest part of the start, about
+  0.75 s of 1.2 s on a warm load in the same headless Chromium, followed by the catalog with 0.2 s. Measure the start in
+  PowerPoint on the web and run `review-sidebar` in PowerPoint.
 
 ### Library round of 2026-11-26 (gap analysis: elements, connections, logic, combinations)
 

@@ -36,7 +36,8 @@ nicht), folgt aber demselben Muster wie dessen Mechanismen: eine bewegte Achse f
   etwas anderes (eine andere Achse, eine Gliedlänge, eine Grenze, die bewegte Achse, der Arbeitsraum), **folgt die Box
   dem Roboter**: Zeichnungsmaßstab und Blattposition des Sockels bleiben, die Boxgröße passt sich an
   (`OnParamChanged` sowie die Aktionen „Grundstellung“, die Achsauswahl, „Arbeitsraum“). Auch ein Ansichtswechsel
-  behält den Zeichnungsmaßstab.
+  behält den Zeichnungsmaßstab. Der Durchlauf über die Bewegung wird je Parametersatz und Ansicht einmal gerechnet;
+  Verschieben, Skalieren und erneutes Zeichnen verwenden das Ergebnis wieder (`ModelRect`).
 - Achswerte werden vor dem Zeichnen **auf die Achsgrenzen begrenzt**.
 - Linienarten: Körper als mittlere Konturen (0,35 mm) mit heller Füllung (`#eef1f5`, dunkleres Grau für Sockel und
   Motoren), sodass eine Benutzerfüllung den Roboter umfärbt; Schema-Glieder als breite Linien; Zwischenlagen als
