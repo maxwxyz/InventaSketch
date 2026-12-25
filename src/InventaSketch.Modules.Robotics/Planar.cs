@@ -150,9 +150,9 @@ namespace InventaSketch.Modules.Robotics
         private Vec2? TargetPoint(SketchObject o) => Target(o) is { } t ? Shoulder(o) + new Vec2(t.X, -t.Y) : null;
 
         /// <summary>The frame also holds the target marker (side view), so "Move to target" stays inside the box.</summary>
-        public override Rect ModelRect(SketchObject o, string view, ArmPose pose, double[] q)
+        protected override Rect FitModel(SketchObject o, string view, double[] q)
         {
-            var r = base.ModelRect(o, view, pose, q);
+            var r = base.FitModel(o, view, q);
             if (view != RoboViews.Top && TargetPoint(o) is { } t)
             {
                 var m = 0.04 * Math.Max(r.W, r.H);

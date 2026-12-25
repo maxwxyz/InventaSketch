@@ -532,6 +532,19 @@ Verified on Windows 11 with LibreOffice 26.8.2.2 on 2026-11-20 (`tests/integrati
   of the Tools panel, the Values panel and the dialog reviewed (the full run of all phases: `integration_test.py` 138
   checks passed).
 
+### Locks and mesh plane (2026-12-24)
+
+LibreOffice 24.2.7.2 on Linux (x64), headless, `integration_test.py --only locks`, 9 checks passed. The test moves shapes
+over UNO as a finished drag leaves them and then runs the command that the extension sends after a drag; no mouse was used.
+
+- Two gears in mesh in the side view: a move along the axis springs back to the mesh plane, a move across it changes the
+  shaft spacing and both diameters, a move with Alt or with an open lock lets the gear slide along the axis.
+- A planet carrier slides along its pins, and a gripper mounted on a robot flange follows the robot.
+
+The full run on the same computer: 152 checks, 4 failed (`picture.chart`, `picture.mask`, `picture.oneUndoStep` and, caused
+by them, `log.noErrors`). Its LibreOffice package returns no graphic for a valid PNG file even without the extension, so
+pictures could not be checked there. The run of 2026-12-04 on Ubuntu 24.04 passed these checks.
+
 ## Tests
 
 ```powershell
@@ -540,6 +553,7 @@ python -m unittest discover -s hosts/libreoffice/tests -p "test_*.py"     # unit
 "C:\Program Files\LibreOffice\program\python.exe" hosts/libreoffice/tests/ui_smoke.py --oxt <oxt> --out <folder> --concept-only
 "C:\Program Files\LibreOffice\program\python.exe" hosts/libreoffice/tests/integration_test.py --oxt <oxt> --out <folder> --only drawing
 "C:\Program Files\LibreOffice\program\python.exe" hosts/libreoffice/tests/ui_smoke.py --oxt <oxt> --out <folder> --drawing-only
+"C:\Program Files\LibreOffice\program\python.exe" hosts/libreoffice/tests/integration_test.py --oxt <oxt> --out <folder> --only locks
 "C:\Program Files\LibreOffice\program\python.exe" hosts/libreoffice/tests/integration_test.py --oxt dist/InventaSketch-LibreOffice-0.1.0.oxt --out <folder>
 "C:\Program Files\LibreOffice\program\python.exe" hosts/libreoffice/tests/ui_smoke.py --oxt dist/InventaSketch-LibreOffice-0.1.0.oxt --out <folder>
 ```

@@ -302,6 +302,15 @@ dann wird sie als Bild gesetzt (`ThumbnailLoader` in `src/ui/library.ts`), je El
 `IntersectionObserver` laden alle auf einmal. Die Auswahl eines Elements markiert es nur; die Liste wird nicht neu
 aufgebaut.
 
+Auch die Einträge selbst entstehen bei Bedarf (`GrowingList` in `src/ui/library.ts`): zuerst 60, dann jeweils 60 weitere,
+sobald das Ende des angelegten Teils bis auf 400 px an den sichtbaren Teil herankommt. Ein Element darunter hält die Höhe
+der fehlenden Einträge frei, geschätzt aus den angelegten, sodass der Rollbalken die ganze Liste zeigt. Jeder Eintrag trägt
+seine Position und die Länge der Liste für Bildschirmleser (`aria-posinset`, `aria-setsize`). Eine neue Suche oder Kategorie
+beginnt oben; der Stern ändert nur seinen eigenen Eintrag, außer in den Favoriten, dort wird die Liste an derselben Stelle
+neu aufgebaut. Browser ohne `IntersectionObserver` legen alle Einträge auf einmal an. Geprüft am 24.12.2026 in Chromium ohne
+Fenster mit 1.790 Einträgen: Blättern zur Mitte und ans Ende, Suche, Favoriten, Tab über die ersten 60 Einträge hinaus,
+Schließen und Öffnen des Bereichs.
+
 ## Interaktionskonzept (2026-11-25, gleichwertig zum COM-Add-in)
 
 Folgt [interaction-ux.md](../design/interaction-ux.md) (Abschnitte 4–6a) und

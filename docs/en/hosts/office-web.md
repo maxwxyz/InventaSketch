@@ -282,6 +282,14 @@ engine (`thumbnail`) and set as an image only when the entry comes within 150 px
 (`ThumbnailLoader` in `src/ui/library.ts`), once per item and language. Browsers without `IntersectionObserver` load all
 of them at once. Choosing an item only marks it; the list is not built again.
 
+The entries themselves are created on demand too (`GrowingList` in `src/ui/library.ts`): the first 60, then 60 more each
+time the end of the created part comes within 400 px of the visible part. An element below them keeps the height of the
+missing entries, estimated from the created ones, so the scroll bar shows the whole list. Each entry carries its position and
+the length of the list for screen readers (`aria-posinset`, `aria-setsize`). A new search or category starts at the top;
+the star changes only its own entry, except in the favourites, where the list is built again at the same position. Browsers
+without `IntersectionObserver` create all entries at once. Checked on 2026-12-24 in headless Chromium with 1,790 entries:
+scrolling to the middle and to the end, search, favourites, Tab past the first 60 entries, closing and opening the pane.
+
 ## Interaction concept (2026-11-25, parity with the COM add-in)
 
 Follows [interaction-ux.md](../design/interaction-ux.md) (sections 4–6a) and

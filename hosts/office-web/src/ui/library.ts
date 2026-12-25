@@ -78,9 +78,67 @@ export class ThumbnailLoader {
   }
 }
 
+/**
+ * A long list whose entries are created only when the list is scrolled near them: building all of the library's entries
+ * at once takes a noticeable part of the start. Entries stay once they are there (focus, drags). The placeholder behind
+ * the last entry is as high as the missing ones, so the scroll bar shows the length of the whole list.
+ */
+export class GrowingList {
+  /** Entries created at once; more than a tall library panel shows. */
+  static readonly CHUNK = 60;
+  /** Distance (px) to the visible part at which further entries are created. */
+  static readonly MARGIN = 400;
+  private readonly observer?: IntersectionObserver;
+  private created = 0;
+  private count = 0;
+  private create!: (index: number) => HTMLElement;
+
+  constructor(private readonly root: HTMLElement, private readonly rest: HTMLElement) {
+    if (typeof IntersectionObserver === "undefined") return;
+    this.observer = new IntersectionObserver((entries) => this.fill(entries[entries.length - 1].isIntersecting),
+      { root, rootMargin: `${GrowingList.MARGIN}px 0px` });
+  }
+
+  /** Replaces the list; it starts at the top. */
+  show(count: number, create: (index: number) => HTMLElement): void {
+    this.observer?.unobserve(this.rest);
+    this.root.replaceChildren();
+    this.root.scrollTop = 0;
+    this.rest.style.height = "0";
+    this.count = count;
+    this.create = create;
+    this.created = 0;
+    this.append(this.observer ? GrowingList.CHUNK : count);
+  }
+
+  private append(n: number): void {
+    const end = Math.min(this.count, this.created + n);
+    const entries: HTMLElement[] = [];
+    while (this.created < end) entries.push(this.create(this.created++));
+    this.rest.remove();
+    this.root.append(...entries);
+    if (this.created === this.count) return;
+    this.root.append(this.rest);
+    // Observing again reports the new position even if the placeholder is still near the visible part.
+    this.observer?.unobserve(this.rest);
+    this.observer?.observe(this.rest);
+  }
+
+  private fill(near: boolean): void {
+    if (this.created === this.count) return;
+    const top = this.root.firstElementChild!.getBoundingClientRect().top;
+    const perEntry = (this.rest.getBoundingClientRect().top - top) / this.created;
+    this.rest.style.height = `${Math.round(perEntry * (this.count - this.created))}px`;
+    if (!near) return;
+    const wanted = perEntry > 0 ? Math.ceil((this.root.getBoundingClientRect().bottom + GrowingList.MARGIN - top) / perEntry) : 0;
+    this.append(Math.max(GrowingList.CHUNK, wanted - this.created));
+  }
+}
+
 export class Library {
   readonly el: HTMLElement;
   private readonly thumbnails: ThumbnailLoader;
+  private readonly list: GrowingList;
   private readonly grid: HTMLDivElement;
   private readonly chips: HTMLDivElement;
   private readonly search: HTMLInputElement;
@@ -99,6 +157,7 @@ export class Library {
     this.chips = h("div", { class: "isk-chips", role: "tablist", "aria-label": t("lib.categories") });
     this.grid = h("div", { class: "isk-lib-grid", role: "listbox", "aria-label": t("lib.title") });
     this.thumbnails = new ThumbnailLoader(this.grid);
+    this.list = new GrowingList(this.grid, h("div", { class: "isk-lib-rest", "aria-hidden": "true" }));
     this.el = h("section", { class: "isk-library", "aria-label": t("lib.title") },
       h("div", { class: "isk-search-row", html: icon("search", 16) }, this.search), this.chips, this.grid);
   }
@@ -142,31 +201,41 @@ export class Library {
       }
     }
     const items = ranked ? rankedItems(this.catalog, ranked, this.category, favs) : filterItems(this.catalog, this.search.value, this.category, favs);
-    const pending = this.host.pendingId();
     this.thumbnails.clear();
-    this.grid.replaceChildren(
-      ...items.map((item) => {
-        const fav = favs.includes(item.id);
-        const star = h("span", { class: `isk-star ${fav ? "is-on" : ""}`, role: "button", tabindex: "-1", title: fav ? t("lib.unfavourite") : t("lib.favourite"), html: icon("star", 14) });
-        star.addEventListener("click", (e) => { e.stopPropagation(); this.host.toggleFavourite(item.id); this.renderItems(); });
-        const img = h("img", { alt: "", draggable: "false" });
-        const b = h("button", {
-          class: `isk-lib-item ${pending === item.id ? "is-pending" : ""}`, type: "button", role: "option", draggable: "true",
-          title: `${item.name} – ${t("lib.hint")}`, "aria-label": item.name, "data-item": item.id,
-        }, h("span", { class: "isk-thumb" }, img), h("span", { class: "isk-lib-name" }, item.name), star);
-        this.thumbnails.add(b, img, () => item.thumbnail);
-        b.addEventListener("click", () => this.host.startInsert(item));
-        b.addEventListener("dblclick", () => this.host.insertNow(item));
-        b.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); this.host.insertNow(item); } });
-        b.addEventListener("dragstart", (e) => {
-          e.dataTransfer?.setData("text/plain", item.id);
-          if (e.dataTransfer) e.dataTransfer.effectAllowed = "copy";
-          this.host.dragStart(item);
-        });
-        b.addEventListener("dragend", () => this.host.dragStart(undefined));
-        return b;
-      }),
-    );
+    this.list.show(items.length, (i) => this.entry(items[i], i, items.length));
     if (!items.length) this.grid.append(h("p", { class: "isk-empty" }, this.catalog.items.length ? t("lib.noMatch") : t("lib.empty")));
+  }
+  private entry(item: CatalogItem, index: number, count: number): HTMLElement {
+    const star = h("span", { class: "isk-star", role: "button", tabindex: "-1", html: icon("star", 14) });
+    const showStar = () => {
+      const fav = this.host.favourites().includes(item.id);
+      star.classList.toggle("is-on", fav);
+      star.title = fav ? t("lib.unfavourite") : t("lib.favourite");
+    };
+    showStar();
+    star.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.host.toggleFavourite(item.id);
+      if (this.category !== "fav") { showStar(); return; }
+      const top = this.grid.scrollTop;
+      this.renderItems();
+      this.grid.scrollTop = top;
+    });
+    const img = h("img", { alt: "", draggable: "false" });
+    const b = h("button", {
+      class: `isk-lib-item ${this.host.pendingId() === item.id ? "is-pending" : ""}`, type: "button", role: "option", draggable: "true",
+      title: `${item.name} – ${t("lib.hint")}`, "aria-label": item.name, "aria-posinset": index + 1, "aria-setsize": count, "data-item": item.id,
+    }, h("span", { class: "isk-thumb" }, img), h("span", { class: "isk-lib-name" }, item.name), star);
+    this.thumbnails.add(b, img, () => item.thumbnail);
+    b.addEventListener("click", () => this.host.startInsert(item));
+    b.addEventListener("dblclick", () => this.host.insertNow(item));
+    b.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); this.host.insertNow(item); } });
+    b.addEventListener("dragstart", (e) => {
+      e.dataTransfer?.setData("text/plain", item.id);
+      if (e.dataTransfer) e.dataTransfer.effectAllowed = "copy";
+      this.host.dragStart(item);
+    });
+    b.addEventListener("dragend", () => this.host.dragStart(undefined));
+    return b;
   }
 }

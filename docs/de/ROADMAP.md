@@ -738,8 +738,12 @@ Differentials, Getriebe bewegen, das Differential in den Drehzahlen des Getriebe
 - **Geprüft:** in PowerPoint unter Windows mit den Szenarien `side-locks`, `mount-lock-cycle` und `module-lock-cycle` (je
   ein Element aus 19 Modulen); in der Web-Entwicklerseite mit echten Mausereignissen (Edge ohne Fenster: axiales und
   radiales Ziehen, Alt, Rückgängig, offenes Schloss, verlorener Fensterfokus).
-- **Offen:** LibreOffice wendet dieselbe Regel über die Engine nach dem Ziehen an, dort noch nicht ausgeführt; PowerPoint
-  im Browser gehört zur [Release-Abnahme](#release-abnahme-für-01).
+- **LibreOffice (24.12.2026, erledigt):** `integration_test.py --only locks` bestand 9 Prüfungen in LibreOffice 24.2.7.2
+  unter Linux ohne Fenster: Eingriffsebene, beide Durchmesser bei radialem Verschieben, Alt, offenes Schloss,
+  Planetenträger, montierter Greifer. Verschoben wurde über UNO, nicht mit der Maus
+  ([Einzelheiten](hosts/libreoffice.md#schlösser-und-eingriffsebene-24122026)).
+- **Offen:** Ziehen mit der Maus in einem LibreOffice-Fenster; PowerPoint im Browser gehört zur
+  [Release-Abnahme](#release-abnahme-für-01).
 - **Startzeit im Web (24.12.2026, erledigt):** Die Bibliothek zeichnet und lädt beim Start nicht mehr alle rund 1.800
   Vorschaubilder, sondern nur die nahe am sichtbaren Teil der Liste
   ([Einzelheiten](hosts/office-web.md#vorschaubilder-bei-bedarf-24122026)). Gebaute Entwicklerseite in Edge ohne Fenster
@@ -750,10 +754,20 @@ Differentials, Getriebe bewegen, das Differential in den Drehzahlen des Getriebe
   Variante erneut. Die Größen sind jetzt fest hinterlegt, ein Test rechnet sie nach. Die Registry liest jedes Modul einmal,
   statt für jedes Modul alle vorherigen erneut anzumelden. Alle Module zusammen brauchen jetzt 2,1 s; die Weboberfläche ist
   nach 7,5 s statt 11,3 s bedienbar (derselbe Lauf). Das PowerPoint-Add-in baut seine Module mit demselben Code auf.
-- **Offen, Startzeit im Web:** Übrig sind rund 3 s für den ersten Aufruf, 0,6 s für den Katalog und 1,7 s für die rund
-  1.800 Listeneinträge der Bibliothek (nur die sichtbaren anlegen). Den Start in PowerPoint im Web messen.
-- **Offen, Roboter im Web:** Derselbe Bewegungsdurchlauf läuft bei jedem Zeichnen eines Roboterarms (`RobotArmType.Frame`,
-  0,1–0,5 s je Aufruf in WebAssembly). Schneller berechnen oder das Ergebnis behalten, solange sich nur die Stellung ändert.
+- **Listeneinträge der Bibliothek (24.12.2026, erledigt):** Die Bibliothek legt beim Start 60 ihrer rund 1.800 Einträge an
+  und die nächsten beim Blättern ([Einzelheiten](hosts/office-web.md#vorschaubilder-bei-bedarf-24122026)). Aufbau und
+  Layout der Liste dauerten vorher rund 165 ms, jetzt 7 ms, mit 421 statt 12.530 Elementen in der Seite (gebaute
+  Entwicklerseite, Chromium ohne Fenster unter Linux; dieser Rechner ist schneller als der der obigen Zahlen, daher nur
+  innerhalb eines Punktes vergleichen). `review-sidebar` ist an die kürzere Liste angepasst und seitdem nicht in
+  PowerPoint gelaufen.
+- **Roboter im Web (24.12.2026, erledigt):** Die Bewegung eines Roboterarms wird je Parametersatz und Ansicht einmal
+  durchlaufen statt bei jedem Zeichnen, und die Grenzen des Durchlaufs werden aufsummiert, ohne jeden Umriss aufzubauen
+  ([Einzelheiten](modules/robotics.md)). Das Ziehen eines Knickarms dauerte in WebAssembly vorher 171–223 ms je Schritt,
+  jetzt rund 10 ms, das Ziehen eines Gelenkgriffs vorher 269–339 ms, jetzt 19–38 ms. Die Antworten der Engine sind für
+  alle sieben Arme unverändert.
+- **Offen, Startzeit im Web:** Den größten Teil des Starts macht jetzt der erste Engine-Aufruf aus (Aufbau der Module),
+  rund 0,75 s von 1,2 s bei gefülltem Cache im selben Chromium ohne Fenster, danach der Katalog mit 0,2 s. Den Start in
+  PowerPoint im Web messen und `review-sidebar` in PowerPoint ausführen.
 
 ### Bibliotheksrunde vom 26.11.2026 (Lückenanalyse: Elemente, Verbindungen, Logik, Kombinationen)
 

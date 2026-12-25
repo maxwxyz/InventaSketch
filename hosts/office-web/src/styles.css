@@ -84,6 +84,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .isk-chip { flex: none; padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); cursor: pointer; white-space: nowrap; }
 .isk-chip.is-active { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .isk-lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; overflow-y: auto; min-height: 0; }
+.isk-lib-rest { grid-column: 1 / -1; overflow-anchor: none; }
 .isk-lib-item { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); cursor: grab; }
 .isk-lib-item:hover { border-color: var(--accent); }
 .isk-lib-item.is-pending { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }

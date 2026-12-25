@@ -89,18 +89,39 @@ namespace InventaSketch.Modules.Robotics
         /// <summary>Viewing direction in world coordinates.</summary>
         public static V3 ViewDir(string view) => view == RoboViews.Top ? new V3(0, 0, -1) : new V3(0, 1, 0);
 
-        /// <summary>Points on a circle of radius r around c, perpendicular to the axis direction.</summary>
-        public static IEnumerable<V3> Ring(V3 c, V3 axis, double r, int n = 16)
+        /// <summary>Points on the circle outlines of round bodies.</summary>
+        private const int RingPoints = 20;
+
+        private static readonly (double Cos, double Sin)[] UnitRing = Enumerable.Range(0, RingPoints)
+            .Select(i => 2 * Math.PI * i / RingPoints).Select(t => (Math.Cos(t), Math.Sin(t))).ToArray();
+
+        /// <summary>Adds the points of a circle of radius r around c, perpendicular to the axis direction.</summary>
+        public static void AddRing(List<V3> into, V3 c, V3 axis, double r)
         {
             var a = axis.Normalized();
             var helper = Math.Abs(a.Z) < 0.9 ? V3.UnitZ : V3.UnitX;
             var u = a.Cross(helper).Normalized();
             var v = a.Cross(u).Normalized();
-            for (var i = 0; i < n; i++)
-            {
-                var t = 2 * Math.PI * i / n;
-                yield return c + u * (r * Math.Cos(t)) + v * (r * Math.Sin(t));
-            }
+            foreach (var (cos, sin) in UnitRing) into.Add(c + u * (r * cos) + v * (r * sin));
+        }
+    }
+
+    /// <summary>Bounds of projected points, collected one by one.</summary>
+    internal sealed class Extent
+    {
+        private double _minX = double.PositiveInfinity, _minY = double.PositiveInfinity, _maxX = double.NegativeInfinity, _maxY = double.NegativeInfinity;
+
+        public bool Any { get; private set; }
+
+        public Rect Rect => Any ? new Rect(_minX, _minY, _maxX - _minX, _maxY - _minY) : default;
+
+        public void Add(Vec2 p)
+        {
+            Any = true;
+            if (p.X < _minX) _minX = p.X;
+            if (p.Y < _minY) _minY = p.Y;
+            if (p.X > _maxX) _maxX = p.X;
+            if (p.Y > _maxY) _maxY = p.Y;
         }
     }
 
@@ -126,14 +147,16 @@ namespace InventaSketch.Modules.Robotics
 
         public static Body3 Capsule(V3 a, V3 b, double r, BodyKind kind = BodyKind.Link, string tag = RoboTags.Link) => new(kind, tag) { A = a, B = b, Radius = r };
 
-        public static Body3 Hull(IEnumerable<V3> pts, BodyKind kind, string tag) => new(kind, tag) { Points = pts.ToList() };
+        public static Body3 Hull(IReadOnlyList<V3> pts, BodyKind kind, string tag) => new(kind, tag) { Points = pts };
 
         /// <summary>Frustum (cylinder when r0 = r1) from a to b.</summary>
         public static Body3 Cylinder(V3 a, V3 b, double r0, double r1, BodyKind kind, string tag, bool marker = false)
         {
             var axis = b - a;
-            var body = Hull(Proj.Ring(a, axis, r0, 20).Concat(Proj.Ring(b, axis, r1, 20)), kind, tag);
-            return marker ? new Body3(kind, tag) { Points = body.Points, Marker = ((a + b) * 0.5, axis.Normalized(), Math.Min(r0, r1) * 0.32) } : body;
+            var pts = new List<V3>();
+            Proj.AddRing(pts, a, axis, r0);
+            Proj.AddRing(pts, b, axis, r1);
+            return new Body3(kind, tag) { Points = pts, Marker = marker ? ((a + b) * 0.5, axis.Normalized(), Math.Min(r0, r1) * 0.32) : null };
         }
 
         /// <summary>Joint housing: cylinder of radius r and length len centred at c along the axis, with an axis marker.</summary>
@@ -156,7 +179,8 @@ namespace InventaSketch.Modules.Robotics
         public static Body3 Slab(V3 p, V3 q, V3 axis, double r, double t, BodyKind kind, string tag)
         {
             var a = axis.Normalized() * (t / 2);
-            var pts = Proj.Ring(p - a, axis, r, 20).Concat(Proj.Ring(p + a, axis, r, 20)).Concat(Proj.Ring(q - a, axis, r, 20)).Concat(Proj.Ring(q + a, axis, r, 20));
+            var pts = new List<V3>();
+            foreach (var c in new[] { p - a, p + a, q - a, q + a }) Proj.AddRing(pts, c, axis, r);
             return Hull(pts, kind, tag);
         }
 
@@ -170,8 +194,12 @@ namespace InventaSketch.Modules.Robotics
             return Rb.Hull(Points.Select(p => Proj.To2(p, view)));
         }
 
-        /// <summary>Projected points for bounds.</summary>
-        public IEnumerable<Vec2> BoundPoints(string view) => Outline(view);
+        /// <summary>Adds the projected body to the bounds. Its points have the bounds of their convex hull, which is slower.</summary>
+        public void AddTo(Extent extent, string view)
+        {
+            if (Points is null) foreach (var p in Outline(view)) extent.Add(p);
+            else foreach (var p in Points) extent.Add(Proj.To2(p, view));
+        }
     }
 
     /// <summary>Kind of a schematic joint symbol.</summary>
@@ -204,6 +232,13 @@ namespace InventaSketch.Modules.Robotics
         public bool BaseUp { get; set; }
         /// <summary>False when the schematic draws its own frame (gantry posts) instead of a ground symbol.</summary>
         public bool Ground { get; set; } = true;
+
+        /// <summary>Adds the projected bodies and sticks to the bounds.</summary>
+        public void AddTo(Extent extent, string view)
+        {
+            foreach (var b in Bodies) b.AddTo(extent, view);
+            foreach (var chain in Sticks) foreach (var p in chain) extent.Add(Proj.To2(p, view));
+        }
     }
 
     /// <summary>A 2D area: one fill contour (holes bridged by a seam, so every host fills it as one shape) and its outline.</summary>

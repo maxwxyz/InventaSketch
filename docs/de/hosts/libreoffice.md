@@ -590,6 +590,21 @@ bestanden; `tests/ui_smoke.py`, Bildschirmfotos gesichtet):
   einfügen*, das die Tabelle einfügt. Bildschirmfotos von Werkzeug-Panel, Werte-Panel und Dialog angesehen (der
   vollständige Lauf aller Phasen: `integration_test.py` 138 Prüfungen bestanden).
 
+### Schlösser und Eingriffsebene (24.12.2026)
+
+LibreOffice 24.2.7.2 unter Linux (x64) ohne Fenster, `integration_test.py --only locks`, 9 Prüfungen bestanden. Der Test
+verschiebt Formen über UNO so, wie ein beendetes Ziehen sie hinterlässt, und führt dann den Befehl aus, den die Erweiterung
+nach dem Ziehen schickt; eine Maus war nicht beteiligt.
+
+- Zwei Zahnräder im Eingriff in der Seitenansicht: Ein Verschieben entlang der Achse springt in die Eingriffsebene zurück,
+  eines quer dazu ändert Achsabstand und beide Durchmesser, mit Alt oder offenem Schloss gleitet das Rad auf der Achse.
+- Ein Planetenträger gleitet auf seinen Bolzen, und ein am Roboterflansch montierter Greifer folgt dem Roboter.
+
+Der vollständige Lauf auf demselben Rechner: 152 Prüfungen, 4 nicht bestanden (`picture.chart`, `picture.mask`,
+`picture.oneUndoStep` und als Folge `log.noErrors`). Das LibreOffice-Paket dort liefert für eine gültige PNG-Datei auch ohne
+die Erweiterung keine Grafik, Bilder ließen sich dort also nicht prüfen. Der Lauf vom 04.12.2026 unter Ubuntu 24.04 bestand
+diese Prüfungen.
+
 ## Tests
 
 ```powershell
@@ -598,6 +613,7 @@ python -m unittest discover -s hosts/libreoffice/tests -p "test_*.py"     # Unit
 "C:\Program Files\LibreOffice\program\python.exe" hosts/libreoffice/tests/ui_smoke.py --oxt <oxt> --out <Ordner> --concept-only
 "C:\Program Files\LibreOffice\program\python.exe" hosts/libreoffice/tests/integration_test.py --oxt <oxt> --out <Ordner> --only drawing
 "C:\Program Files\LibreOffice\program\python.exe" hosts/libreoffice/tests/ui_smoke.py --oxt <oxt> --out <Ordner> --drawing-only
+"C:\Program Files\LibreOffice\program\python.exe" hosts/libreoffice/tests/integration_test.py --oxt <oxt> --out <Ordner> --only locks
 "C:\Program Files\LibreOffice\program\python.exe" hosts/libreoffice/tests/integration_test.py --oxt dist/InventaSketch-LibreOffice-0.1.0.oxt --out <Ordner>
 "C:\Program Files\LibreOffice\program\python.exe" hosts/libreoffice/tests/ui_smoke.py --oxt dist/InventaSketch-LibreOffice-0.1.0.oxt --out <Ordner>
 ```

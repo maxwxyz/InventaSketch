@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using InventaSketch.Core;
 
 namespace InventaSketch.Modules.Robotics
@@ -81,8 +82,7 @@ namespace InventaSketch.Modules.Robotics
             var values = Parameters.Where(p => p.Default.HasValue).ToDictionary(p => p.Key, p => p.Default!.Value);
             if (ps is not null) foreach (var kv in ps) values[kv.Key] = kv.Value;
             var o = new SketchObject { Type = Id, View = view, Size = new Size2(1, 1), Params = values };
-            var q = Q(o);
-            return ModelRect(o, view, Pose(o, q), q);
+            return ModelRect(o, view);
         }
 
         /// <summary>
@@ -243,26 +243,21 @@ namespace InventaSketch.Modules.Robotics
             var j = MotionJoint(o);
             var idx = IndexOf(j);
             var (lo, hi) = Limit(o, j);
-            var pts = new List<Vec2>();
-            void AddPose(ArmPose p)
-            {
-                if (!p.Ok && pts.Count > 0) return;
-                pts.AddRange(p.Bodies.SelectMany(b => b.BoundPoints(view)));
-                pts.AddRange(p.Sticks.SelectMany(s => s).Select(x => Proj.To2(x, view)));
-            }
+            var sweep = new Extent();
             const int n = 36;
             var qq = (double[])q.Clone();
             for (var k = 0; k <= n; k++)
             {
                 qq[idx] = lo + (hi - lo) * k / n;
-                AddPose(Pose(o, qq));
+                var p = Pose(o, qq);
+                if (p.Ok || !sweep.Any) p.AddTo(sweep, view);
             }
-            var r = Rect.FromPoints(pts);
+            var r = sweep.Rect;
             r = r.Inflate(0.02 * Math.Max(r.W, r.H));
             // The current pose lies within the inflated sweep (it only differs in the moved joint); the union is a safeguard.
-            pts.Clear();
-            AddPose(Pose(o, q));
-            return pts.Count > 0 ? r.Union(Rect.FromPoints(pts)) : r;
+            var now = new Extent();
+            Pose(o, q).AddTo(now, view);
+            return now.Any ? r.Union(now.Rect) : r;
         }
 
         /// <summary>Reach envelope in projected model coordinates (null if the type has none in this view).</summary>
@@ -282,8 +277,25 @@ namespace InventaSketch.Modules.Robotics
             return Joints.FirstOrDefault(j => j.Key == key) ?? Joints.First(j => j.Key == DefaultMotion);
         }
 
-        /// <summary>Model rectangle mapped into the box: the frame and the envelope (when shown).</summary>
-        public virtual Rect ModelRect(SketchObject o, string view, ArmPose pose, double[] q)
+        private readonly ConditionalWeakTable<IReadOnlyDictionary<string, ParamValue>, Dictionary<string, Rect>> _modelRects = new();
+
+        /// <summary>
+        /// Model rectangle mapped into the box: the frame and the envelope (when shown). It depends only on the parameters and
+        /// the view. One edit asks for it several times and computing it takes tens of milliseconds in WebAssembly, so it is
+        /// kept as long as the parameters are in use (edits replace the dictionary, they never change it).
+        /// </summary>
+        public Rect ModelRect(SketchObject o, string view)
+        {
+            var known = _modelRects.GetOrCreateValue(o.Params);
+            lock (known)
+            {
+                if (!known.TryGetValue(view, out var r)) known[view] = r = FitModel(o, view, Q(o));
+                return r;
+            }
+        }
+
+        /// <summary>Computes <see cref="ModelRect"/> from the parameters and joint values.</summary>
+        protected virtual Rect FitModel(SketchObject o, string view, double[] q)
         {
             var r = Frame(o, view, q);
             if (o.Flag("envelope", false) && Envelope(o, view, q) is { } env && env.Fill.Count > 0) r = r.Union(Rect.FromPoints(env.Points));
@@ -295,7 +307,7 @@ namespace InventaSketch.Modules.Robotics
             var view = ViewOf(o);
             q = Q(o);
             pose = Pose(o, q);
-            return new ArmScene(o.Size, ModelRect(o, view, pose, q));
+            return new ArmScene(o.Size, ModelRect(o, view));
         }
 
         public override IReadOnlyList<Primitive> Render(SketchObject o, RenderContext ctx)
@@ -512,9 +524,8 @@ namespace InventaSketch.Modules.Robotics
         /// <summary>Keeps the drawing scale when the view changes: the size follows the frame of the target view.</summary>
         public override Size2 SizeForView(SketchObject o, string toView, RenderContext ctx)
         {
-            var s = SceneFor(o, out _, out var q);
-            var target = o with { View = toView };
-            var model = ModelRect(target, toView, Pose(target, q), q);
+            var s = SceneFor(o, out _, out _);
+            var model = ModelRect(o, toView);
             var k = s.S / (1 - 2 * ArmScene.Margin);
             return new Size2(Math.Max(1, model.W * k), Math.Max(1, model.H * k));
         }
@@ -531,14 +542,12 @@ namespace InventaSketch.Modules.Robotics
         /// </summary>
         public SketchObject KeepScale(SketchObject before, SketchObject after)
         {
-            var q0 = Q(before);
-            var p0 = Pose(before, q0);
-            var model0 = ModelRect(before, ViewOf(before), p0, q0);
+            var p0 = Pose(before, Q(before));
+            var model0 = ModelRect(before, ViewOf(before));
             var s0 = new ArmScene(before.Size, model0);
             var view = ViewOf(after);
-            var q1 = Q(after);
-            var p1 = Pose(after, q1);
-            var model = ModelRect(after, view, p1, q1);
+            var p1 = Pose(after, Q(after));
+            var model = ModelRect(after, view);
             var tol = 1e-9 * Math.Max(1, Math.Max(model0.W, model0.H));
             if (view == ViewOf(before) && Math.Abs(model.X - model0.X) < tol && Math.Abs(model.Y - model0.Y) < tol
                 && Math.Abs(model.W - model0.W) < tol && Math.Abs(model.H - model0.H) < tol) return after;

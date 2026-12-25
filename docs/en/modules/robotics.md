@@ -33,7 +33,8 @@ but follows the same pattern as the kinematics mechanisms: one moved joint for s
   and the base never moves while the moved joint turns. When anything else changes (another joint, a link length, a
   limit, the moved joint, the envelope), the **box follows the robot**: the drawing scale and the page position of the
   base are kept and the box size adapts (`OnParamChanged`, and the actions "Home position", the joint choice,
-  "Reach envelope"). A view switch keeps the drawing scale as well.
+  "Reach envelope"). A view switch keeps the drawing scale as well. The sweep over the motion runs once per set of
+  parameters and view; moving, scaling or drawing the robot again reuses its result (`ModelRect`).
 - Joint values are **clamped to the joint limits** before drawing.
 - Line roles: bodies are medium outlines (0.35 mm) with a light fill (`#eef1f5`, darker grey for bases and motors) so a
   user fill recolours the robot; schematic links are wide lines; ghost positions use the phantom line; axes are
