@@ -262,6 +262,14 @@ function Assert-IskPointer {
     $at = New-Object 'IskTest.Native+POINT'
     [void][IskTest.Native]::GetCursorPos([ref]$at)
     if ([Math]::Abs($at.X - $X) -gt 3 -or [Math]::Abs($at.Y - $Y) -gt 3) { throw "The pointer is at $($at.X),$($at.Y) instead of $([int]$X),$([int]$Y): someone else moves the mouse; no button pressed" }
+    Assert-IskUncovered $X $Y
+}
+
+# Raises PowerPoint if another program's window covers it at this pixel; stops if it is still covered.
+function Assert-IskUncovered {
+    param([double]$X, [double]$Y)
+    $at = New-Object 'IskTest.Native+POINT'
+    $at.X = [int]$X; $at.Y = [int]$Y
     $own = 'POWERPNT', 'msedgewebview2'
     $name = Get-IskProcessAt $at
     if ($name -notin $own) { Show-IskPowerPoint; Start-Sleep -Milliseconds 400; $name = Get-IskProcessAt $at }
@@ -285,6 +293,11 @@ function Invoke-IskDrag {
     param([double[]]$From, [double[]]$To, [scriptblock]$Path, [int]$Steps = 14, [scriptblock]$BeforeRelease, [int]$WaitMs = 4000)
     Move-IskMouse ($From[0] + 25) ($From[1] + 25); Start-Sleep -Milliseconds 300
     Move-IskMouse $From[0] $From[1]; Start-Sleep -Milliseconds 500
+    # The whole way must be free: a drag that ends over another window is cut short.
+    foreach ($t in 0.25, 0.5, 0.75, 1) {
+        $p = if ($Path) { & $Path $t } else { @(($From[0] + ($To[0] - $From[0]) * $t), ($From[1] + ($To[1] - $From[1]) * $t)) }
+        Assert-IskUncovered $p[0] $p[1]
+    }
     Assert-IskPointer $From[0] $From[1]
     [IskTest.Native]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 150
     for ($i = 1; $i -le $Steps; $i++) {
